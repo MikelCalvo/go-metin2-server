@@ -84,6 +84,49 @@ func accessLogLineDecision(now time.Time) (bool, time.Duration) {
 	return true, accessLogSampleEvery
 }
 
+// SetAccessLogPathBudgets replaces the explicit per-path minimum intervals.
+// Only clean local names and positive intervals are retained. The map is copied.
+// Resetting it does not change the independent global sampler.
+func SetAccessLogPathBudgets(budgets map[string]time.Duration) {
+	accessLogSampleMu.Lock()
+	defer accessLogSampleMu.Unlock()
+	accessLogPathBudgets = make(map[string]pathBudget)
+	for path, every := range budgets {
+		key, ok := metricsPathKey(path)
+		if ok && key == path && every > 0 {
+			accessLogPathBudgets[path] = pathBudget{every: every}
+		}
+	}
+}
+
+type pathBudget struct {
+	every time.Duration
+	last  time.Time
+}
+
+var accessLogPathBudgets map[string]pathBudget
+
+// Both gates are checked and consumed atomically only on emission.
+func accessLogPathDecision(path string, now time.Time) (bool, time.Duration) {
+	accessLogSampleMu.Lock()
+	defer accessLogSampleMu.Unlock()
+	b, exists := accessLogPathBudgets[path]
+	if accessLogSampleEvery > 0 && !accessLogSampleLastEmit.IsZero() && now.Sub(accessLogSampleLastEmit) < accessLogSampleEvery {
+		return false, 0
+	}
+	if exists && !b.last.IsZero() && now.Sub(b.last) < b.every {
+		return false, 0
+	}
+	if accessLogSampleEvery > 0 {
+		accessLogSampleLastEmit = now
+	}
+	if exists {
+		b.last = now
+		accessLogPathBudgets[path] = b
+	}
+	return true, accessLogSampleEvery
+}
+
 // WrapOpsAccessLog returns an http.Handler that emits one metadata-only JSON
 // access line for each /local/* request after the downstream handler returns.
 //
@@ -145,7 +188,7 @@ func WrapOpsAccessLog(logger *slog.Logger, next http.Handler) http.Handler {
 		if logger == nil {
 			return
 		}
-		allowed, interval := accessLogLineDecision(time.Now())
+		allowed, interval := accessLogPathDecision(r.URL.Path, time.Now())
 		if !allowed {
 			return
 		}

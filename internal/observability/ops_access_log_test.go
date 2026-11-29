@@ -445,3 +445,133 @@ func accessLogLines(t *testing.T, raw []byte) []map[string]any {
 	}
 	return lines
 }
+
+func TestPathBudgetDecision(t *testing.T) {
+	SetAccessLogSampler(nil)
+	SetAccessLogPathBudgets(map[string]time.Duration{"/local/a": time.Second, "/local/b": 2 * time.Second, "/local/a/../secret": time.Hour, "/outside": time.Hour, "/local/zero": 0})
+	t.Cleanup(func() { SetAccessLogPathBudgets(nil); SetAccessLogSampler(nil) })
+	now := time.Unix(100, 0)
+	for _, tc := range []struct {
+		path string
+		at   time.Time
+		want bool
+	}{
+		{"/local/a", now, true}, {"/local/a", now, false}, {"/local/b", now, true},
+		{"/local/unknown", now, true}, {"/local/a/../secret", now, true}, {"/outside", now, true},
+		{"/local/a", now.Add(time.Second), true},
+	} {
+		if got, _ := accessLogPathDecision(tc.path, tc.at); got != tc.want {
+			t.Fatalf("%s: got %v want %v", tc.path, got, tc.want)
+		}
+	}
+	if len(accessLogPathBudgets) != 2 {
+		t.Fatalf("budget entries = %d", len(accessLogPathBudgets))
+	}
+	SetAccessLogSampler(&AccessLogSampler{Every: time.Hour})
+	SetAccessLogPathBudgets(map[string]time.Duration{"/local/a": time.Second, "/local/b": time.Second})
+	if ok, _ := accessLogPathDecision("/local/a", now); !ok {
+		t.Fatal("first global sample denied")
+	}
+	if ok, _ := accessLogPathDecision("/local/b", now); ok {
+		t.Fatal("global sampler bypassed")
+	}
+	SetAccessLogSampler(nil)
+	if ok, _ := accessLogPathDecision("/local/b", now); !ok {
+		t.Fatal("global denial consumed path budget")
+	}
+}
+
+func TestPathBudgetRejectionDoesNotConsumeGlobalWindow(t *testing.T) {
+	SetAccessLogSampler(&AccessLogSampler{Every: time.Second})
+	SetAccessLogPathBudgets(map[string]time.Duration{"/local/a": time.Hour, "/local/b": time.Hour})
+	t.Cleanup(func() { SetAccessLogPathBudgets(nil); SetAccessLogSampler(nil) })
+
+	now := time.Unix(100, 0)
+	if ok, interval := accessLogPathDecision("/local/a", now); !ok || interval != time.Second {
+		t.Fatalf("initial a: allowed=%v interval=%s", ok, interval)
+	}
+	// The global window has expired, but a's longer path window has not.
+	next := now.Add(time.Second)
+	if ok, _ := accessLogPathDecision("/local/a", next); ok {
+		t.Fatal("a unexpectedly passed its path budget")
+	}
+	if ok, interval := accessLogPathDecision("/local/b", next); !ok || interval != time.Second {
+		t.Fatalf("a's path rejection consumed global window: b allowed=%v interval=%s", ok, interval)
+	}
+	if ok, _ := accessLogPathDecision("/local/c", next); ok {
+		t.Fatal("b's emission did not consume global window")
+	}
+}
+
+func TestPathBudgetKeepsMetricsAndTraceOnDroppedLines(t *testing.T) {
+	SetAccessLogSampler(nil)
+	SetAccessLogPathBudgets(map[string]time.Duration{"/local/build-info": time.Hour})
+	t.Cleanup(func() { SetAccessLogPathBudgets(nil); SetAccessLogSampler(nil) })
+
+	metrics := NewOpsMetrics()
+	metrics.SetService("gamed")
+	trace := NewOpsTrace()
+	trace.SetService("gamed")
+	mux := http.NewServeMux()
+	mux.HandleFunc("/local/build-info", func(w http.ResponseWriter, r *http.Request) {
+		w.WriteHeader(http.StatusOK)
+	})
+	mux.HandleFunc("/healthz", func(w http.ResponseWriter, r *http.Request) {
+		w.WriteHeader(http.StatusOK)
+	})
+	mux.Handle(LocalMetricsPath, MountLocalMetrics(metrics))
+	mux.Handle(LocalTracePath, MountLocalTrace(trace))
+
+	var buf bytes.Buffer
+	handler := WrapOpsAccessLog(NewServiceLogger("gamed", &buf), mux)
+	for i := 0; i < 3; i++ {
+		req := httptest.NewRequest(http.MethodGet, "/local/build-info?token=should-not-log", strings.NewReader("secret-body"))
+		req.RemoteAddr = "127.0.0.1:9"
+		handler.ServeHTTP(httptest.NewRecorder(), req)
+	}
+	req := httptest.NewRequest(http.MethodGet, "/healthz", nil)
+	req.RemoteAddr = "127.0.0.1:9"
+	handler.ServeHTTP(httptest.NewRecorder(), req)
+
+	if got := len(accessLogLines(t, buf.Bytes())); got != 1 {
+		t.Fatalf("lines = %d, want 1", got)
+	}
+
+	snap := metrics.Snapshot()
+	if snap.LocalRequestsTotal != 3 || snap.LocalRequestsByPath["/local/build-info"] != 3 {
+		t.Fatalf("metrics snapshot = %+v, want 3 build-info counts", snap)
+	}
+	doc := trace.Snapshot()
+	if doc.SpanCount != 3 {
+		t.Fatalf("span_count = %d, want 3", doc.SpanCount)
+	}
+	if strings.Contains(buf.String(), "token=") || strings.Contains(buf.String(), "secret-body") {
+		t.Fatalf("sampled line leaked request detail: %s", buf.String())
+	}
+}
+
+func TestPathBudgetCopiesAndResetsConfiguration(t *testing.T) {
+	SetAccessLogSampler(nil)
+	budgets := map[string]time.Duration{"/local/a": time.Hour, "/local/a?token=secret": time.Hour}
+	SetAccessLogPathBudgets(budgets)
+	t.Cleanup(func() { SetAccessLogPathBudgets(nil) })
+	delete(budgets, "/local/a")
+	now := time.Unix(100, 0)
+	if ok, _ := accessLogPathDecision("/local/a", now); !ok {
+		t.Fatal("first denied")
+	}
+	if ok, _ := accessLogPathDecision("/local/a", now); ok {
+		t.Fatal("caller map was not copied")
+	}
+	if len(accessLogPathBudgets) != 1 {
+		t.Fatal("unsafe path retained")
+	}
+	SetAccessLogPathBudgets(map[string]time.Duration{"/local/a": time.Hour})
+	if ok, _ := accessLogPathDecision("/local/a", now); !ok {
+		t.Fatal("reconfiguration did not reset")
+	}
+	SetAccessLogPathBudgets(nil)
+	if ok, _ := accessLogPathDecision("/local/a", now); !ok {
+		t.Fatal("disabled path budget denied")
+	}
+}

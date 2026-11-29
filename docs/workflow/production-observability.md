@@ -330,7 +330,7 @@ Example safe trace shape with no exporter configured:
 - logging `/healthz` or `/debug/pprof/*`
 - request/response body capture or query-string logging
 - ~~turning the access-line sampler on from `authd` / `gamed` startup~~ Done for one opt-in interval chosen at startup; missing config retains the every-request line.
-- probabilistic sampling or per-path budgets
+- probabilistic sampling; per-path budgets remain caller-supplied only (no daemon startup configuration)
 - changing the migration CLI redaction helper beyond its existing DSN scrub
 - remote admin authentication or token auth
 - ~~packaging that installs enabled `newsyslog` / `logrotate` entries by default~~ Done for one print-only, disabled-by-default packaging note beside the already-owned fragments (`contrib/lab-daemons/newsyslog.conf.d/metin2-log-rotation.pkg-message.sample`, `installed=NO`, `authd_enable="NO"` / `gamed_enable="NO"`). See [Print-only rotation packaging note](lab-daemon-unit-samples.md#print-only-rotation-packaging-note). A FreeBSD port / `pkg` that installs those entries enabled, or starts daemons, stays deferred.
@@ -343,3 +343,7 @@ Example safe trace shape with no exporter configured:
 - [debugging and profiling](../debugging-and-profiling.md)
 - [ops local access logging plan](../plans/2026-08-22-ops-local-access-logging.md)
 - [lab daemon JSON stdout capture plan](../plans/2026-08-24-lab-daemon-json-stdout-capture.md)
+
+### Per-path access-line budget contract
+
+Callers may explicitly configure positive minimum emission intervals for an allowlist of clean `/local/<name>` paths. Missing or invalid entries do not create budgets; unknown paths retain the global sampler behavior. Path budgets and the global sampler both gate emission; only emitted lines consume either budget. Reconfiguration resets path history, and caller maps are copied. No startup configuration is added. Handling, metrics and traces are independent of dropped access lines; query strings and bodies are not used for budgets. This is an in-process logging control, not a request rate limit.
