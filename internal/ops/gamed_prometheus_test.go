@@ -152,3 +152,74 @@ func readMetrics(t *testing.T, handler http.Handler) observability.OpsMetricsSna
 	}
 	return snap
 }
+
+func TestGamedOpsMuxStartupPrometheusExporterMissingConfigStaysClosed(t *testing.T) {
+	t.Setenv("METIN2_PROMETHEUS_ENDPOINT", "")
+	t.Setenv("METIN2_GAMED_PROMETHEUS_ENDPOINT", "")
+	mux := NewPprofMux("gamed")
+	handler := observability.WrapOpsAccessLog(nil, mux)
+
+	if err := observability.ConfigureStartupPrometheusExporter("gamed", observability.MountedOpsMetrics(mux)); err != nil {
+		t.Fatalf("missing config: %v", err)
+	}
+	status, body := getLocalRaw(handler, "/local/metrics/prometheus?token=secret", "secret-body")
+	if status != http.StatusNotFound || body != "" {
+		t.Fatalf("missing startup config = %d %q, want 404 empty", status, body)
+	}
+}
+
+func TestGamedOpsMuxStartupPrometheusExporterUnlocksSameCounters(t *testing.T) {
+	t.Setenv("METIN2_PROMETHEUS_ENDPOINT", "")
+	t.Setenv("METIN2_GAMED_PROMETHEUS_ENDPOINT", "http://[::1]:9090/metrics")
+	mux := NewPprofMux("gamed")
+	handler := observability.WrapOpsAccessLog(nil, mux)
+
+	if err := observability.ConfigureStartupPrometheusExporter("gamed", observability.MountedOpsMetrics(mux)); err != nil {
+		t.Fatalf("valid config: %v", err)
+	}
+	if status, _ := getLocal(handler, "/local/build-info"); status != http.StatusOK {
+		t.Fatalf("build-info status = %d, want 200", status)
+	}
+	status, text := getLocalRaw(handler, "/local/metrics/prometheus?token=secret", "secret-body")
+	if status != http.StatusOK {
+		t.Fatalf("startup exporter status = %d body %q", status, text)
+	}
+	for _, want := range []string{
+		`metin2_ops_local_requests_total{service="gamed"} 1`,
+		`metin2_ops_local_requests_by_path{service="gamed",path="/local/build-info"} 1`,
+	} {
+		if !strings.Contains(text, want) {
+			t.Fatalf("exposition missing %q:\n%s", want, text)
+		}
+	}
+	for _, forbidden := range []string{"secret", "9090", "::1", "/healthz", "pprof"} {
+		if strings.Contains(text, forbidden) {
+			t.Fatalf("exposition leaked %q:\n%s", forbidden, text)
+		}
+	}
+	snap := readMetrics(t, handler)
+	if snap.LocalRequestsTotal != 1 || snap.LocalRequestsByPath["/local/build-info"] != 1 {
+		t.Fatalf("json counters differ from the text: %+v", snap)
+	}
+	if status, _ = getLocal(handler, "/healthz"); status != http.StatusOK {
+		t.Fatalf("healthz status = %d, want 200", status)
+	}
+	if status, _ = getLocal(handler, "/debug/pprof/"); status == http.StatusNotFound {
+		t.Fatal("pprof index was not registered")
+	}
+}
+
+func TestAuthdOpsMuxStartupPrometheusExporterStaysUnmounted(t *testing.T) {
+	t.Setenv("METIN2_PROMETHEUS_ENDPOINT", "http://127.0.0.1:9090/metrics")
+	t.Setenv("METIN2_AUTHD_PROMETHEUS_ENDPOINT", "http://127.0.0.1:9090/metrics")
+	mux := NewPprofMux("authd")
+	handler := observability.WrapOpsAccessLog(nil, mux)
+
+	if err := observability.ConfigureStartupPrometheusExporter("authd", observability.MountedOpsMetrics(mux)); err != nil {
+		t.Fatalf("authd startup: %v", err)
+	}
+	status, body := getLocal(handler, "/local/metrics/prometheus")
+	if status != http.StatusNotFound || strings.Contains(body, "metin2_ops") {
+		t.Fatalf("authd prometheus = %d %q, want unmounted 404", status, body)
+	}
+}

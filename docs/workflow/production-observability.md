@@ -217,8 +217,9 @@ Rules:
 JSON `/local/metrics` document. It renders the same in-memory counters. The
 gamed ops mux registers it at `/local/metrics/prometheus`. It does not
 replace the JSON handler. authd does not register the path. The gamed mount
-does not call `SetPrometheusExporter`, so a running daemon stays fail-closed
-until a caller sets a loopback exporter.
+itself does not call `SetPrometheusExporter`; `gamed` chooses the loopback
+exporter once at startup (rule 6), so a running daemon stays fail-closed until
+that explicit opt-in names a loopback endpoint.
 
 `GET /local/metrics/prometheus` (`observability.LocalPrometheusPath`) is
 loopback-only and disabled until `SetPrometheusExporter` accepts a loopback
@@ -255,11 +256,35 @@ Rules:
    OpenTelemetry span export is the separate opt-in companion above: the
    gamed mount does not set it, so missing config stays in memory. Remote
    log shipping stays out.
+6. `gamed` chooses the exporter once at startup, after the ops mux is built
+   and before it is served, with
+   `ConfigureStartupPrometheusExporter("gamed", metrics)` on the same
+   `OpsMetrics` document that the mux mounts (`MountedOpsMetrics`). The
+   service-specific `METIN2_GAMED_PROMETHEUS_ENDPOINT` takes precedence over
+   the shared `METIN2_PROMETHEUS_ENDPOINT`. An unset or blank winning value
+   (including a blank service override) is missing config: no exporter is
+   set and `/local/metrics/prometheus` stays `404` with an empty body. A
+   present value must be an explicit loopback HTTP endpoint with exactly the
+   path `/metrics`, for example `http://127.0.0.1:9090/metrics`,
+   `http://[::1]:9090/metrics` or `http://localhost/metrics`. An omitted port
+   uses the HTTP default (80); an explicit port must be numeric, 1-65535.
+   Bracketed IPv6 without a port remains rejected by the existing validator. The pure
+   helper `PrometheusExporterFromEndpoint` reuses the existing
+   `LoopbackPrometheusExporter.Configured` validation, so everything that
+   `SetPrometheusExporter` refuses stays refused; startup additionally requires
+   the exact path and validates any explicit port. No path and `/` are refused.
+   Malformed, non-loopback, wildcard, HTTPS, userinfo, query- or
+   fragment-bearing values refuse startup with the constant
+   `prometheus exporter endpoint refused` and do not echo the value; no
+   exporter is set. A valid value only unlocks the local text on the same
+   counters as JSON `/local/metrics`: no dialing, no new packet or metric
+   format, no remote admin. `authd` never calls this choice and keeps the
+   path unmounted; `/healthz` and `/debug/pprof/*` are unchanged.
 
 Example with no exporter configured: `GET /local/metrics/prometheus` on the
 gamed ops mux from loopback returns `404` and an empty body. Example after
 `SetPrometheusExporter` accepts `http://127.0.0.1:9090/metrics` on that same
-mounted document:
+mounted document (at startup via `METIN2_GAMED_PROMETHEUS_ENDPOINT`):
 
 ```text
 # TYPE metin2_ops_local_requests_total counter
@@ -322,7 +347,7 @@ Example safe trace shape with no exporter configured:
 
 ## What this is not yet
 
-- choosing the Prometheus exporter at `gamed` startup (the text path is mounted and stays fail-closed until a loopback exporter is set in code)
+- ~~choosing the Prometheus exporter at `gamed` startup~~ Done for one opt-in loopback HTTP endpoint chosen at startup (`METIN2_GAMED_PROMETHEUS_ENDPOINT`, then `METIN2_PROMETHEUS_ENDPOINT`). Missing config keeps `/local/metrics/prometheus` at `404` with an empty body. Remote, wildcard, HTTPS and query-bearing endpoints refuse startup.
 - shipping OpenTelemetry spans off the host (the opt-in POST reaches loopback only; the gamed mount does not set an exporter)
 - a non-loopback or SIEM span destination
 - ~~turning the loopback UDP log sink on from `authd` / `gamed` startup~~ Done for one opt-in loopback UDP `host:port` chosen at startup (`METIN2_AUTHD_LOG_SINK` / `METIN2_GAMED_LOG_SINK`, then `METIN2_LOG_SINK`). Missing config stays on local stdout. Remote hosts, syslog framing, and SIEM sinks stay refused.

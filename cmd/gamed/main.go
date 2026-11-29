@@ -766,9 +766,24 @@ func main() {
 		previewContentBundleImport,
 	)
 	opsHandler = ops.RegisterLocalContentBundleValidateEndpoint(opsHandler)
+	if err := applyStartupPrometheusExporter(opsHandler); err != nil {
+		logger.Error("invalid prometheus exporter configuration", "err", err)
+		fmt.Fprintln(os.Stderr, err)
+		os.Exit(1)
+	}
 	if err := service.RunWithOpsHandler(ctx, cfg, logger, gameRuntime.SessionFactory(), opsHandler); err != nil {
 		logger.Error("service stopped with error", "err", err)
 		fmt.Fprintln(os.Stderr, err)
 		os.Exit(1)
 	}
+}
+
+// applyStartupPrometheusExporter chooses the loopback Prometheus exporter once,
+// before the ops mux is served, on the same OpsMetrics document that the mux
+// mounts at /local/metrics. Missing or blank config leaves
+// /local/metrics/prometheus at 404 with an empty body. An invalid value, or a
+// mux without the gamed metrics document, refuses startup with a constant
+// error that does not echo the value.
+func applyStartupPrometheusExporter(mux *http.ServeMux) error {
+	return observability.ConfigureStartupPrometheusExporter("gamed", observability.MountedOpsMetrics(mux))
 }

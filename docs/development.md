@@ -36,6 +36,16 @@ that line is emitted. With no sampler, every request keeps the old line shape;
 sampled-out requests still run and still contribute to metrics and traces. See
 [production observability](workflow/production-observability.md#loopback-local-access-logs).
 
+`gamed` unlocks the loopback Prometheus text at `/local/metrics/prometheus` only
+when `METIN2_GAMED_PROMETHEUS_ENDPOINT` (or the shared `METIN2_PROMETHEUS_ENDPOINT`)
+names a loopback HTTP endpoint with exactly `/metrics`, such as
+`http://127.0.0.1/metrics` (default HTTP port 80) or `http://127.0.0.1:9090/metrics`.
+An explicit port must be numeric and in 1-65535; no path or `/` is rejected.
+With the value unset or blank the path answers `404` with an empty body; a
+malformed, non-loopback, wildcard, HTTPS or query-bearing value refuses startup
+without echoing it. See
+[production observability](workflow/production-observability.md#opt-in-loopback-prometheus-text).
+
 ## Docker
 
 Build the default lightweight runtime image:
