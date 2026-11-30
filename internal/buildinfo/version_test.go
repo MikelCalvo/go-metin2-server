@@ -2,6 +2,10 @@ package buildinfo
 
 import (
 	"encoding/json"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"strings"
 	"testing"
 )
 
@@ -39,6 +43,84 @@ func TestCurrentReturnsPackageIdentity(t *testing.T) {
 	got := Current()
 	if got.Version != Version || got.Commit != Commit || got.BuildDate != BuildDate || got.WorkflowRunID != WorkflowRunID {
 		t.Fatalf("unexpected snapshot %#v", got)
+	}
+}
+
+func TestMakeWorkflowRunStampReachesCLIAndLoopbackBuildInfo(t *testing.T) {
+	root, err := filepath.Abs("../..")
+	if err != nil {
+		t.Fatal(err)
+	}
+	tmp, err := os.MkdirTemp(root, ".run-stamp-test-")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { os.RemoveAll(tmp) })
+	helper := filepath.Join(tmp, "main.go")
+	const source = `package main
+import ("fmt"; "net/http/httptest"; "github.com/MikelCalvo/go-metin2-server/internal/ops")
+func main() { r := httptest.NewRequest("GET", "/local/build-info", nil); r.RemoteAddr = "127.0.0.1:1234"; w := httptest.NewRecorder(); ops.NewPprofMux("gamed").ServeHTTP(w, r); fmt.Print(w.Body.String()) }
+`
+	if err := os.WriteFile(helper, []byte(source), 0600); err != nil {
+		t.Fatal(err)
+	}
+	for _, value := range []string{"9876543210", ""} {
+		t.Run("run-id-"+value, func(t *testing.T) {
+			env := make([]string, 0, len(os.Environ()))
+			for _, entry := range os.Environ() {
+				if !strings.HasPrefix(entry, "GITHUB_RUN_ID=") {
+					env = append(env, entry)
+				}
+			}
+			if value != "" {
+				env = append(env, "GITHUB_RUN_ID="+value)
+			}
+			makeCmd := exec.Command("make", "-n", "build-metin2-migrate")
+			makeCmd.Dir, makeCmd.Env = root, env
+			out, err := makeCmd.CombinedOutput()
+			if err != nil {
+				t.Fatalf("make: %v: %s", err, out)
+			}
+			var build string
+			for _, line := range strings.Split(string(out), "\n") {
+				if strings.Contains(line, "go build ") {
+					build = line
+				}
+			}
+			if !strings.Contains(build, "-o bin/metin2-migrate") {
+				t.Fatalf("unexpected make output: %s", out)
+			}
+			bin := filepath.Join(tmp, "migrate")
+			build = strings.Replace(build, "-o bin/metin2-migrate", "-o "+bin, 1)
+			cmd := exec.Command("/bin/sh", "-c", build)
+			cmd.Dir, cmd.Env = root, env
+			if out, err := cmd.CombinedOutput(); err != nil {
+				t.Fatalf("build: %v: %s", err, out)
+			}
+			runtimeEnv := append(env, "GITHUB_RUN_ID=runtime-must-not-be-used")
+			check := func(cmd *exec.Cmd) {
+				t.Helper()
+				cmd.Dir, cmd.Env = root, runtimeEnv
+				out, err := cmd.CombinedOutput()
+				if err != nil {
+					t.Fatalf("%v: %v: %s", cmd.Args, err, out)
+				}
+				var result map[string]any
+				if err := json.Unmarshal(out, &result); err != nil {
+					t.Fatalf("JSON %q: %v", out, err)
+				}
+				if result["workflow_run_id"] != value {
+					t.Fatalf("workflow_run_id = %#v, want %q", result["workflow_run_id"], value)
+				}
+			}
+			check(exec.Command(bin, "version"))
+			check(exec.Command(bin, "--version"))
+			parts := strings.SplitN(build, "\"", 3)
+			if len(parts) != 3 {
+				t.Fatalf("cannot extract ldflags: %s", build)
+			}
+			check(exec.Command("go", "run", "-ldflags", parts[1], helper))
+		})
 	}
 }
 

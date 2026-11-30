@@ -106,13 +106,18 @@ jobs:
         run: |
           set -eu
           BUILDINFO_PKG=github.com/MikelCalvo/go-metin2-server/internal/buildinfo
-          LDFLAGS="-X ${BUILDINFO_PKG}.Version=${VERSION} -X ${BUILDINFO_PKG}.Commit=${COMMIT} -X ${BUILDINFO_PKG}.BuildDate=${BUILD_DATE}"
+          LDFLAGS="-X ${BUILDINFO_PKG}.Version=${VERSION} -X ${BUILDINFO_PKG}.Commit=${COMMIT} -X ${BUILDINFO_PKG}.BuildDate=${BUILD_DATE} -X ${BUILDINFO_PKG}.WorkflowRunID=${GITHUB_RUN_ID:-}"
           go build -ldflags "${LDFLAGS}" -o ./authd ./cmd/authd
           go build -ldflags "${LDFLAGS}" -o ./gamed ./cmd/gamed
           go build -ldflags "${LDFLAGS}" -o ./metin2-migrate ./cmd/metin2-migrate
           got_commit="$(./metin2-migrate version | python3 -c 'import json,sys; print(json.load(sys.stdin)["commit"])')"
           if [ "${got_commit}" != "${COMMIT}" ]; then
             echo "stamped metin2-migrate commit ${got_commit} != resolved ${COMMIT}" >&2
+            exit 1
+          fi
+          got_run_id="$(./metin2-migrate version | python3 -c 'import json,sys; print(json.load(sys.stdin)["workflow_run_id"])')"
+          if [ "${got_run_id}" != "${GITHUB_RUN_ID:-}" ]; then
+            echo "stamped metin2-migrate workflow run id mismatch" >&2
             exit 1
           fi
 
@@ -170,6 +175,11 @@ jobs:
             echo "runtime image metin2-migrate commit ${got_commit} != resolved ${COMMIT}" >&2
             exit 1
           fi
+          got_run_id="$(docker run --rm --entrypoint /app/metin2-migrate go-metin2-server:ci version | python3 -c 'import json,sys; print(json.load(sys.stdin)["workflow_run_id"])')"
+          if [ "${got_run_id}" != "${GITHUB_RUN_ID:-}" ]; then
+            echo "runtime image metin2-migrate workflow run id mismatch" >&2
+            exit 1
+          fi
           label_revision="$(docker image inspect --format '{{ index .Config.Labels "org.opencontainers.image.revision" }}' go-metin2-server:ci)"
           label_version="$(docker image inspect --format '{{ index .Config.Labels "org.opencontainers.image.version" }}' go-metin2-server:ci)"
           label_created="$(docker image inspect --format '{{ index .Config.Labels "org.opencontainers.image.created" }}' go-metin2-server:ci)"
@@ -214,6 +224,11 @@ jobs:
           got_commit="$(docker run --rm --entrypoint /app/metin2-migrate go-metin2-server:debug-ci version | python3 -c 'import json,sys; print(json.load(sys.stdin)["commit"])')"
           if [ "${got_commit}" != "${COMMIT}" ]; then
             echo "debug image metin2-migrate commit ${got_commit} != resolved ${COMMIT}" >&2
+            exit 1
+          fi
+          got_run_id="$(docker run --rm --entrypoint /app/metin2-migrate go-metin2-server:debug-ci version | python3 -c 'import json,sys; print(json.load(sys.stdin)["workflow_run_id"])')"
+          if [ "${got_run_id}" != "${GITHUB_RUN_ID:-}" ]; then
+            echo "debug image metin2-migrate workflow run id mismatch" >&2
             exit 1
           fi
           label_revision="$(docker image inspect --format '{{ index .Config.Labels "org.opencontainers.image.revision" }}' go-metin2-server:debug-ci)"

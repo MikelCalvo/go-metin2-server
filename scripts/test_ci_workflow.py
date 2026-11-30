@@ -19,4 +19,25 @@ class AggregateGateTests(unittest.TestCase):
             result=subprocess.run(['/bin/sh','-c',script],env=env,capture_output=True,text=True,timeout=10)
             self.assertEqual(result.returncode == 0,passed,result.stdout+result.stderr)
 
+
+class WorkflowRunStampTests(unittest.TestCase):
+    root = Path(__file__).resolve().parents[1]
+
+    def test_ci_and_docker_forward_and_assert_both_targets(self):
+        workflow = (self.root / '.github/workflows/ci.yml').read_text()
+        host = workflow.split('      - name: Build binaries', 1)[1].split('\n  docker-build:', 1)[0]
+        self.assertIn('.WorkflowRunID=${GITHUB_RUN_ID:-}', host)
+        self.assertIn('"workflow_run_id"', host)
+        self.assertIn('${GITHUB_RUN_ID:-}', host)
+        build = (self.root / 'Dockerfile').read_text().split('FROM gcr.io/', 1)[0]
+        self.assertIn('ARG GITHUB_RUN_ID=', build)
+        self.assertEqual(build.count('.WorkflowRunID=${GITHUB_RUN_ID}'), 3)
+        for name, end in [('Build runtime image', 'Build debug runtime image'),
+                          ('Build debug runtime image', '\n  docs-links:')]:
+            section = workflow.split('      - name: ' + name, 1)[1].split(end, 1)[0]
+            self.assertIn('--build-arg GITHUB_RUN_ID=', section)
+            self.assertIn('["commit"]', section)
+            self.assertIn('["workflow_run_id"]', section)
+            self.assertIn('!= "${GITHUB_RUN_ID', section)
+
 if __name__ == '__main__': unittest.main()

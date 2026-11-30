@@ -18,10 +18,11 @@ Freeze the first production-ops release-identity contract so operators can tell 
    - `VERSION` from `GITHUB_REF_NAME` when set, otherwise `git describe --tags --always --dirty` (fallback `dev`)
    - `COMMIT` from the first 12 characters of `GITHUB_SHA` when set, otherwise `git rev-parse --short=12 HEAD` (fallback `none`)
    - `BUILD_DATE` as UTC RFC3339 (fallback `unknown` in Docker when unset)
+   - `WorkflowRunID` from optional `GITHUB_RUN_ID` at build time (empty when unset); no runtime environment fallback
 
    The Makefile uses FreeBSD/`bmake`-compatible `!=` shell assignments rather than GNU Make `$(shell ...)`.
 
-6. Public CI (`.github/workflows/ci.yml`) resolves the same identity once per job, stamps Go binaries and both Docker targets with those values, and fail-closes when `GITHUB_SHA` is set but the resolved `commit` is blank or the literal `none`. After each stamp, CI asserts `metin2-migrate version` reports the resolved `commit` (host binary and `/app/metin2-migrate` inside each image).
+6. Public CI (`.github/workflows/ci.yml`) resolves the same identity once per job, stamps Go binaries and both Docker targets with those values, and fail-closes when `GITHUB_SHA` is set but the resolved `commit` is blank or the literal `none`. After each stamp, CI asserts `metin2-migrate version` reports the resolved `commit` and run id (host binary and `/app/metin2-migrate` inside each image).
 7. Both Docker image targets also accept optional `GITHUB_RUN_ID` / `GITHUB_RUN_ATTEMPT` build-args and stamp image-only labels (empty for non-CI local builds):
    - `org.opencontainers.image.version` = `${VERSION}`
    - `org.opencontainers.image.revision` = `${COMMIT}`
@@ -43,7 +44,7 @@ Response / CLI JSON fields:
 }
 ```
 
-Unstamped `go run` / plain `go build` binaries keep the package defaults (`dev` / `none` / `unknown` / empty `workflow_run_id`). Existing build entry points outside this package do not yet stamp the new field; until a later build-wiring slice owns that change, their JSON also reports an empty run id.
+Unstamped `go run` / plain `go build` binaries keep the package defaults (`dev` / `none` / `unknown` / empty `workflow_run_id`). Makefile, public CI and both Docker targets forward the optional build-time run id; a missing value remains empty. Docker uses the existing run-id build arg in its shared binary build stage without changing labels.
 
 ## Operator checks
 
@@ -120,7 +121,6 @@ This is not:
 - a SemVer tagging automation bot
 - an SBOM generator, a signer, or a verifier (the print-only provenance note above is unsigned and refused when explicitly enabled)
 - adding `workflow_run_attempt` or other Actions context to process build-info JSON
-- wiring Makefile, public CI, or Docker binary builds to stamp `WorkflowRunID` (the field remains empty until a build-wiring slice owns those files)
 - multi-host / orchestrated deployment automation
 - metrics exporters or distributed tracing
 - a remote version API
