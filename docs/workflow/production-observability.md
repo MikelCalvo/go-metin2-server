@@ -204,6 +204,15 @@ Rules:
    collector. A refused dial keeps the in-memory spans and does not retry.
    The POST body never includes the endpoint, a query string, a request body,
    or a secret. Neither daemon's trace mount calls `SetExporter` or dials.
+   Gamed startup alone may select that same mounted exporter with
+   `METIN2_GAMED_TRACE_EXPORT_ENDPOINT`. Unset or whitespace-only leaves the
+   ring fail-closed. A nonblank value is trimmed and must be an HTTP loopback
+   target accepted by `LoopbackTraceExporter`, with no credentials, query or
+   fragment; the path is empty, `/`, or `/v1/traces`, and any explicit port is
+   numeric in 1–65535. Invalid values or a missing gamed mount refuse startup
+   with a constant error, without echoing the endpoint. Selection, recording,
+   and reading the trace do not call `Export` or dial; only an explicit
+   programmatic `Export` sends the stored spans. Authd is unchanged.
 6. The authd and gamed ops muxes each register a separate in-memory handler
    at `/local/trace`, tagged with their own service name. `serveOps` wraps
    each mux with `WrapOpsAccessLog`, which records one clean `/local/<name>`

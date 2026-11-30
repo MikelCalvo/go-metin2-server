@@ -5,8 +5,11 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
+	"net/url"
 	"os"
 	"os/signal"
+	"strconv"
+	"strings"
 	"syscall"
 	"time"
 
@@ -766,6 +769,11 @@ func main() {
 		previewContentBundleImport,
 	)
 	opsHandler = ops.RegisterLocalContentBundleValidateEndpoint(opsHandler)
+	if err := applyStartupTraceExporter(opsHandler); err != nil {
+		logger.Error("invalid trace exporter configuration", "err", err)
+		fmt.Fprintln(os.Stderr, err)
+		os.Exit(1)
+	}
 	if err := applyStartupPrometheusExporter(opsHandler); err != nil {
 		logger.Error("invalid prometheus exporter configuration", "err", err)
 		fmt.Fprintln(os.Stderr, err)
@@ -776,6 +784,41 @@ func main() {
 		fmt.Fprintln(os.Stderr, err)
 		os.Exit(1)
 	}
+}
+
+// applyStartupTraceExporter configures only the trace already mounted by gamed.
+// It never exports and never includes the configured value in an error.
+func applyStartupTraceExporter(mux *http.ServeMux) error {
+	raw := strings.TrimSpace(os.Getenv("METIN2_GAMED_TRACE_EXPORT_ENDPOINT"))
+	if raw == "" {
+		return nil
+	}
+	refused := errors.New("trace exporter configuration refused")
+	trace := observability.MountedOpsTrace(mux)
+	if trace == nil || trace.Snapshot().Service != "gamed" {
+		return refused
+	}
+	exporter := observability.LoopbackTraceExporter{Endpoint: raw}
+	u, err := url.Parse(raw)
+	if err != nil || u.Scheme != "http" || u.User != nil || u.RawQuery != "" || u.ForceQuery || u.Fragment != "" || u.RawFragment != "" || u.Opaque != "" || (u.Path != "" && u.Path != "/" && u.Path != "/v1/traces") || u.RawPath != "" || !exporter.Configured() {
+		return refused
+	}
+	if strings.HasSuffix(u.Host, ":") {
+		return refused
+	}
+	if port := u.Port(); port != "" {
+		for _, c := range port {
+			if c < '0' || c > '9' {
+				return refused
+			}
+		}
+		n, err := strconv.Atoi(port)
+		if err != nil || n < 1 || n > 65535 {
+			return refused
+		}
+	}
+	trace.SetExporter(&exporter)
+	return nil
 }
 
 // applyStartupPrometheusExporter chooses the loopback Prometheus exporter once,
