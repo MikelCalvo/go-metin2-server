@@ -89,18 +89,25 @@ func main() { r := httptest.NewRequest("GET", "/local/build-info", nil); r.Remot
 	if err := os.WriteFile(helper, []byte(source), 0600); err != nil {
 		t.Fatal(err)
 	}
-	for _, value := range []string{"9876543210", ""} {
-		t.Run("run-id-"+value, func(t *testing.T) {
+	for _, tc := range []struct{ name, id, attempt string }{
+		{"stamped", "9876543210", "02-explicit"},
+		{"missing", "", ""},
+		{"id-without-attempt", "9876543210", ""},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
 			env := make([]string, 0, len(os.Environ()))
 			for _, entry := range os.Environ() {
-				if !strings.HasPrefix(entry, "GITHUB_RUN_ID=") {
+				if !strings.HasPrefix(entry, "GITHUB_RUN_ID=") && !strings.HasPrefix(entry, "GITHUB_RUN_ATTEMPT=") {
 					env = append(env, entry)
 				}
 			}
-			if value != "" {
-				env = append(env, "GITHUB_RUN_ID="+value)
+			if tc.id != "" {
+				env = append(env, "GITHUB_RUN_ID="+tc.id)
 			}
-			makeCmd := exec.Command("make", "-n", "build-metin2-migrate")
+			if tc.attempt != "" {
+				env = append(env, "GITHUB_RUN_ATTEMPT="+tc.attempt)
+			}
+			makeCmd := exec.Command("make", "-n", "build-metin2-migrate", "VERSION=v-test", "COMMIT=abc123", "BUILD_DATE=2026-01-01T00:00:00Z")
 			makeCmd.Dir, makeCmd.Env = root, env
 			out, err := makeCmd.CombinedOutput()
 			if err != nil {
@@ -122,7 +129,7 @@ func main() { r := httptest.NewRequest("GET", "/local/build-info", nil); r.Remot
 			if out, err := cmd.CombinedOutput(); err != nil {
 				t.Fatalf("build: %v: %s", err, out)
 			}
-			runtimeEnv := append(env, "GITHUB_RUN_ID=runtime-must-not-be-used")
+			runtimeEnv := append(append([]string{}, env...), "GITHUB_RUN_ID=runtime-must-not-be-used", "GITHUB_RUN_ATTEMPT=runtime-must-not-be-used")
 			check := func(cmd *exec.Cmd) {
 				t.Helper()
 				cmd.Dir, cmd.Env = root, runtimeEnv
@@ -134,8 +141,10 @@ func main() { r := httptest.NewRequest("GET", "/local/build-info", nil); r.Remot
 				if err := json.Unmarshal(out, &result); err != nil {
 					t.Fatalf("JSON %q: %v", out, err)
 				}
-				if result["workflow_run_id"] != value {
-					t.Fatalf("workflow_run_id = %#v, want %q", result["workflow_run_id"], value)
+				for key, want := range map[string]string{"version": "v-test", "commit": "abc123", "build_date": "2026-01-01T00:00:00Z", "workflow_run_id": tc.id, "workflow_run_attempt": tc.attempt} {
+					if result[key] != want {
+						t.Fatalf("%s = %#v, want %q", key, result[key], want)
+					}
 				}
 			}
 			check(exec.Command(bin, "version"))
