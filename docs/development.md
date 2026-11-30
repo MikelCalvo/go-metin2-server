@@ -36,6 +36,10 @@ that line is emitted. With no sampler, every request keeps the old line shape;
 sampled-out requests still run and still contribute to metrics and traces. See
 [production observability](workflow/production-observability.md#loopback-local-access-logs).
 
+Both `authd` and `gamed` expose independent metadata-only JSON counters at
+loopback `GET /local/metrics`. Reads do not count themselves; request bodies
+and query strings are not stored. Authd does not mount trace or Prometheus.
+
 `gamed` unlocks the loopback Prometheus text at `/local/metrics/prometheus` only
 when `METIN2_GAMED_PROMETHEUS_ENDPOINT` (or the shared `METIN2_PROMETHEUS_ENDPOINT`)
 names a loopback HTTP endpoint with exactly `/metrics`, such as

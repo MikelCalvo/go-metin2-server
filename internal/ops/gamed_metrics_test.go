@@ -89,24 +89,48 @@ func TestGamedOpsMuxMountsLocalMetrics(t *testing.T) {
 }
 
 func TestAuthdOpsMuxDoesNotMountLocalMetrics(t *testing.T) {
-	mux := NewPprofMux("authd")
-	handler := observability.WrapOpsAccessLog(nil, mux)
-
-	status, body := getLocal(handler, "/local/metrics")
-	if status != http.StatusNotFound {
-		t.Fatalf("authd metrics status = %d, want 404", status)
+	auth := observability.WrapOpsAccessLog(nil, NewPprofMux("authd"))
+	game := observability.WrapOpsAccessLog(nil, NewPprofMux("gamed"))
+	for _, path := range []string{"/local/build-info?secret=query", "/local/missing?secret=query", "/local/nested/missing", "/healthz", "/debug/pprof/"} {
+		getLocalRaw(auth, path, "secret-body")
 	}
-	if strings.Contains(body, "local_requests_total") {
-		t.Fatal("authd served the gamed metrics document")
+	status, body := getLocalRaw(auth, "/local/metrics?secret=query", "secret-body")
+	if status != http.StatusOK || strings.Contains(body, "secret") {
+		t.Fatalf("authd metrics = %d %q", status, body)
 	}
-
-	status, _ = getLocal(handler, "/local/build-info")
-	if status != http.StatusOK {
-		t.Fatalf("authd build-info status = %d, want 200", status)
+	var snap observability.OpsMetricsSnapshot
+	if err := json.Unmarshal([]byte(body), &snap); err != nil {
+		t.Fatal(err)
 	}
-	status, _ = getLocal(handler, "/healthz")
-	if status != http.StatusOK {
-		t.Fatalf("authd healthz status = %d, want 200", status)
+	if snap.Service != "authd" || snap.LocalRequestsTotal != 2 || snap.LocalErrorsTotal != 1 || snap.LocalRequestsByPath["/local/build-info"] != 1 || snap.LocalRequestsByPath["/local/missing"] != 1 || len(snap.LocalRequestsByPath) != 2 {
+		t.Fatalf("authd snapshot = %+v", snap)
+	}
+	for _, tc := range []struct {
+		method, addr string
+		want         int
+	}{
+		{http.MethodGet, "10.1.2.3:9", http.StatusForbidden},
+		{http.MethodPost, "127.0.0.1:9", http.StatusMethodNotAllowed},
+	} {
+		req := httptest.NewRequest(tc.method, "/local/metrics", nil)
+		req.RemoteAddr = tc.addr
+		rec := httptest.NewRecorder()
+		auth.ServeHTTP(rec, req)
+		if rec.Code != tc.want || rec.Body.Len() != 0 {
+			t.Fatalf("metrics %s %s = %d %q", tc.method, tc.addr, rec.Code, rec.Body.String())
+		}
+	}
+	_, gameBody := getLocal(game, "/local/metrics")
+	if err := json.Unmarshal([]byte(gameBody), &snap); err != nil {
+		t.Fatal(err)
+	}
+	if snap.Service != "gamed" || snap.LocalRequestsTotal != 0 || snap.LocalErrorsTotal != 0 {
+		t.Fatalf("gamed snapshot = %+v", snap)
+	}
+	for _, path := range []string{"/local/trace", "/local/metrics/prometheus"} {
+		if status, _ := getLocal(auth, path); status != http.StatusNotFound {
+			t.Fatalf("authd %s = %d", path, status)
+		}
 	}
 }
 

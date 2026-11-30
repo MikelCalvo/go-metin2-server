@@ -575,3 +575,59 @@ func TestPathBudgetCopiesAndResetsConfiguration(t *testing.T) {
 		t.Fatal("disabled path budget denied")
 	}
 }
+
+func TestAuthdMetricsMarkerIsolationAndExporterPreservation(t *testing.T) {
+	if MountAuthdLocalMetrics(nil) != nil {
+		t.Fatal("nil authd mount")
+	}
+	for _, service := range []string{"authd", "gamed"} {
+		t.Run(service, func(t *testing.T) {
+			metrics := NewOpsMetrics()
+			metrics.SetService(service)
+			metrics.SetPrometheusExporter(&LoopbackPrometheusExporter{Endpoint: "http://127.0.0.1:9091/metrics"})
+			mux := http.NewServeMux()
+			var mount http.Handler
+			if service == "authd" {
+				mount = MountAuthdLocalMetrics(metrics)
+			} else {
+				mount = MountLocalMetrics(metrics)
+			}
+			mux.Handle(LocalMetricsPath, mount)
+			got := MountedOpsMetrics(mux)
+			if service == "authd" && got != nil || service == "gamed" && got != metrics {
+				t.Fatalf("public lookup = %p", got)
+			}
+			if mountedOpsMetrics(mux) != metrics {
+				t.Fatal("private lookup did not find marker")
+			}
+			for _, config := range []string{"", "http://127.0.0.1:9090/metrics", "http://10.1.2.3:9090/metrics"} {
+				t.Setenv("METIN2_GAMED_PROMETHEUS_ENDPOINT", config)
+				if service == "authd" {
+					_ = ConfigureStartupPrometheusExporter("gamed", got)
+					if !metrics.PrometheusConfigured() || metrics.prometheus.Endpoint != "http://127.0.0.1:9091/metrics" {
+						t.Fatal("authd exporter mutated")
+					}
+				}
+			}
+			handler := WrapOpsAccessLog(nil, mux)
+			req := httptest.NewRequest(http.MethodGet, "/local/missing", nil)
+			req.RemoteAddr = "127.0.0.1:1"
+			handler.ServeHTTP(httptest.NewRecorder(), req)
+			if metrics.Snapshot().LocalRequestsTotal != 1 {
+				t.Fatalf("snapshot: %+v", metrics.Snapshot())
+			}
+		})
+	}
+	for _, pattern := range []string{"/", "/local/metrics/"} {
+		mux := http.NewServeMux()
+		mux.Handle(pattern, MountAuthdLocalMetrics(NewOpsMetrics()))
+		if mountedOpsMetrics(mux) != nil || MountedOpsMetrics(mux) != nil {
+			t.Fatalf("accepted pattern %q", pattern)
+		}
+	}
+	mux := http.NewServeMux()
+	mux.HandleFunc(LocalMetricsPath, func(http.ResponseWriter, *http.Request) {})
+	if mountedOpsMetrics(mux) != nil || MountedOpsMetrics(mux) != nil {
+		t.Fatal("accepted unmarked handler")
+	}
+}

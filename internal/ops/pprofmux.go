@@ -6343,26 +6343,22 @@ func NewPprofMuxWithLocalRuntimeIntrospectionAndMapNotice(serviceName string, br
 		})
 	}
 
-	return mountGamedLocalPrometheus(mountGamedLocalTrace(mountGamedLocalMetrics(mux, serviceName), serviceName), serviceName)
+	return mountGamedLocalPrometheus(mountGamedLocalTrace(mountLocalMetrics(mux, serviceName), serviceName), serviceName)
 }
 
-// mountGamedLocalMetrics registers the already-owned loopback JSON
-// /local/metrics companion on the gamed ops mux that cmd/gamed listens on.
-//
-// authd and every other service name are unchanged, so /local/metrics stays
-// unregistered there. The document is observability.OpsMetrics: metadata-only
-// counters. Prometheus text is a separate mount on the same counters and is
-// not this JSON document. OpenTelemetry export and remote log shipping stay
-// off. /healthz and /debug/pprof/* are not counted. Request bodies are never
-// read. The returned mux is the same pointer, so later RegisterLocal* calls
-// keep working.
-func mountGamedLocalMetrics(mux *http.ServeMux, serviceName string) *http.ServeMux {
-	if mux == nil || serviceName != "gamed" {
+// mountLocalMetrics attaches independent metadata-only JSON counters to each
+// authd or gamed mux. Other services do not register this document.
+func mountLocalMetrics(mux *http.ServeMux, serviceName string) *http.ServeMux {
+	if mux == nil || (serviceName != "gamed" && serviceName != "authd") {
 		return mux
 	}
 	metrics := observability.NewOpsMetrics()
-	metrics.SetService("gamed")
-	mux.Handle(observability.LocalMetricsPath, observability.MountLocalMetrics(metrics))
+	metrics.SetService(serviceName)
+	if serviceName == "authd" {
+		mux.Handle(observability.LocalMetricsPath, observability.MountAuthdLocalMetrics(metrics))
+	} else {
+		mux.Handle(observability.LocalMetricsPath, observability.MountLocalMetrics(metrics))
+	}
 	return mux
 }
 

@@ -138,13 +138,12 @@ func accessLogPathDecision(path string, now time.Time) (bool, time.Duration) {
 // SetAccessLogSampler interval drops later lines inside the window and does
 // not change which requests run.
 //
-// When next is the gamed ops mux, the wrapper also records the completed
-// request on the OpsMetrics document mounted at LocalMetricsPath and one
-// in-memory span on the OpsTrace document mounted at LocalTracePath.
-// Reading either document does not record itself. The Prometheus text
-// mount at LocalPrometheusPath is multi-segment, so metricsPathKey already
-// leaves it uncounted and untraced. authd has no mount, so it is not
-// counted or traced. Bodies are never read. Sampling does not skip those
+// When next is an authd or gamed ops mux, the wrapper records completed
+// requests on its own OpsMetrics document mounted at LocalMetricsPath. The
+// gamed mux also records an in-memory span on LocalTracePath; authd does not
+// mount trace. Reading either document does not record itself. The Prometheus
+// text mount at LocalPrometheusPath is multi-segment, so metricsPathKey leaves
+// it uncounted and untraced. Bodies are never read. Sampling does not skip those
 // records. Missing trace exporter config stays fail-closed: the span stays
 // in memory. Missing Prometheus exporter config stays fail-closed too.
 func WrapOpsAccessLog(logger *slog.Logger, next http.Handler) http.Handler {
@@ -222,6 +221,28 @@ func MountLocalMetrics(metrics *OpsMetrics) http.Handler {
 	return &localMetricsMount{metrics: metrics, handler: metrics.Handler()}
 }
 
+// MountAuthdLocalMetrics marks authd's independent document without exposing it
+// through the gamed-only MountedOpsMetrics exporter lookup.
+func MountAuthdLocalMetrics(metrics *OpsMetrics) http.Handler {
+	if metrics == nil {
+		return nil
+	}
+	return &authdLocalMetricsMount{metrics: metrics, handler: metrics.Handler()}
+}
+
+type authdLocalMetricsMount struct {
+	metrics *OpsMetrics
+	handler http.Handler
+}
+
+func (m *authdLocalMetricsMount) ServeHTTP(w http.ResponseWriter, r *http.Request) {
+	if m == nil || m.handler == nil {
+		http.NotFound(w, r)
+		return
+	}
+	m.handler.ServeHTTP(w, r)
+}
+
 // MountLocalPrometheus serves the already-owned loopback Prometheus text
 // document for the same OpsMetrics snapshot as MountLocalMetrics.
 //
@@ -241,7 +262,18 @@ func mountedOpsMetrics(next http.Handler) *OpsMetrics {
 	if !ok || mux == nil {
 		return nil
 	}
-	return MountedOpsMetrics(mux)
+	if metrics := MountedOpsMetrics(mux); metrics != nil {
+		return metrics
+	}
+	handler, pattern := mux.Handler(&http.Request{Method: http.MethodGet, URL: localMetricsURL(), RemoteAddr: "127.0.0.1:1"})
+	if pattern != LocalMetricsPath {
+		return nil
+	}
+	mount, ok := handler.(*authdLocalMetricsMount)
+	if !ok || mount == nil {
+		return nil
+	}
+	return mount.metrics
 }
 
 // MountedOpsMetrics returns the OpsMetrics document already registered at

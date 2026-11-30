@@ -147,12 +147,13 @@ Rules:
    an empty body.
 4. A nil `*OpsMetrics` is a passthrough: `Wrap(nil)` stays nil, `Wrap(next)`
    returns `next`, and `ObserveLocalRequest` does not panic.
-5. The gamed ops mux registers this handler at `/local/metrics`. `serveOps`
-   already wraps that mux with `WrapOpsAccessLog`, which records one clean
-   `/local/<name>` response on the same snapshot. Reading `/local/metrics`
-   does not count itself. authd does not register the path. Request bodies
-   and query strings stay out. Prometheus text is a separate opt-in companion
-   below and is not this JSON document.
+5. Both authd and gamed ops muxes register `/local/metrics`, each with its
+   own counters and service name. `serveOps` wraps the mux with
+   `WrapOpsAccessLog`, recording each clean `/local/<name>` response once.
+   Reading `/local/metrics` does not count itself. Request and response bodies
+   and query strings are not stored; requests need not have empty bodies or
+   queries. Authd has no trace or Prometheus mount. Prometheus text remains
+   a separate gamed-only opt-in companion below.
 
 Example safe snapshot shape:
 
