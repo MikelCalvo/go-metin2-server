@@ -127,10 +127,11 @@ func TestAuthdOpsMuxDoesNotMountLocalMetrics(t *testing.T) {
 	if snap.Service != "gamed" || snap.LocalRequestsTotal != 0 || snap.LocalErrorsTotal != 0 {
 		t.Fatalf("gamed snapshot = %+v", snap)
 	}
-	for _, path := range []string{"/local/trace", "/local/metrics/prometheus"} {
-		if status, _ := getLocal(auth, path); status != http.StatusNotFound {
-			t.Fatalf("authd %s = %d", path, status)
-		}
+	if status, _ := getLocal(auth, "/local/trace"); status != http.StatusOK {
+		t.Fatalf("authd /local/trace = %d, want 200", status)
+	}
+	if status, _ := getLocal(auth, "/local/metrics/prometheus"); status != http.StatusNotFound {
+		t.Fatalf("authd /local/metrics/prometheus = %d, want 404", status)
 	}
 }
 

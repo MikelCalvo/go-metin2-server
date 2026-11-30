@@ -2,6 +2,7 @@ package observability
 
 import (
 	"log/slog"
+	"net"
 	"net/http"
 	"net/url"
 	"strings"
@@ -139,9 +140,9 @@ func accessLogPathDecision(path string, now time.Time) (bool, time.Duration) {
 // not change which requests run.
 //
 // When next is an authd or gamed ops mux, the wrapper records completed
-// requests on its own OpsMetrics document mounted at LocalMetricsPath. The
-// gamed mux also records an in-memory span on LocalTracePath; authd does not
-// mount trace. Reading either document does not record itself. The Prometheus
+// requests on its own OpsMetrics document mounted at LocalMetricsPath. Each
+// mux also records in-memory spans on its own LocalTracePath document.
+// Reading either document does not record itself. The Prometheus
 // text mount at LocalPrometheusPath is multi-segment, so metricsPathKey leaves
 // it uncounted and untraced. Bodies are never read. Sampling does not skip those
 // records. Missing trace exporter config stays fail-closed: the span stays
@@ -152,6 +153,7 @@ func WrapOpsAccessLog(logger *slog.Logger, next http.Handler) http.Handler {
 	}
 	metrics := mountedOpsMetrics(next)
 	trace := mountedOpsTrace(next)
+	authdTrace := isAuthdTraceMount(next)
 	if logger == nil && metrics == nil && trace == nil {
 		return next
 	}
@@ -163,7 +165,7 @@ func WrapOpsAccessLog(logger *slog.Logger, next http.Handler) http.Handler {
 
 		ctx := r.Context()
 		recordTrace := false
-		if trace != nil && r.URL.Path != LocalTracePath {
+		if trace != nil && r.URL.Path != LocalTracePath && (!authdTrace || traceLoopbackPeer(r.RemoteAddr)) {
 			if _, ok := metricsPathKey(r.URL.Path); ok {
 				recordTrace = true
 			}
@@ -328,6 +330,33 @@ func MountLocalTrace(trace *OpsTrace) http.Handler {
 	return &localTraceMount{trace: trace, handler: trace.Handler()}
 }
 
+// MountAuthdLocalTrace marks the authd ring for peer-origin filtering.
+func MountAuthdLocalTrace(trace *OpsTrace) http.Handler {
+	if trace == nil {
+		return nil
+	}
+	return &localTraceMount{trace: trace, handler: trace.Handler(), authd: true}
+}
+
+func traceLoopbackPeer(remote string) bool {
+	host, _, err := net.SplitHostPort(remote)
+	if err != nil {
+		return false
+	}
+	ip := net.ParseIP(host)
+	return ip != nil && ip.IsLoopback()
+}
+
+func isAuthdTraceMount(next http.Handler) bool {
+	mux, ok := next.(*http.ServeMux)
+	if !ok || mux == nil {
+		return false
+	}
+	handler, pattern := mux.Handler(&http.Request{Method: http.MethodGet, URL: localTraceURL(), RemoteAddr: "127.0.0.1:1"})
+	mount, ok := handler.(*localTraceMount)
+	return pattern == LocalTracePath && ok && mount != nil && mount.authd
+}
+
 // MountedOpsTrace returns the OpsTrace document already registered at
 // LocalTracePath, or nil when that path is not the JSON trace mount.
 // Callers use it to attach an opt-in loopback exporter to the same spans.
@@ -363,6 +392,7 @@ func localTraceURL() *url.URL {
 type localTraceMount struct {
 	trace   *OpsTrace
 	handler http.Handler
+	authd   bool
 }
 
 func (m *localTraceMount) ServeHTTP(w http.ResponseWriter, r *http.Request) {

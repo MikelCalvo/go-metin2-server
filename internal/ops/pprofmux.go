@@ -6343,7 +6343,7 @@ func NewPprofMuxWithLocalRuntimeIntrospectionAndMapNotice(serviceName string, br
 		})
 	}
 
-	return mountGamedLocalPrometheus(mountGamedLocalTrace(mountLocalMetrics(mux, serviceName), serviceName), serviceName)
+	return mountGamedLocalPrometheus(mountLocalTrace(mountLocalMetrics(mux, serviceName), serviceName), serviceName)
 }
 
 // mountLocalMetrics attaches independent metadata-only JSON counters to each
@@ -6362,10 +6362,10 @@ func mountLocalMetrics(mux *http.ServeMux, serviceName string) *http.ServeMux {
 	return mux
 }
 
-// mountGamedLocalTrace registers the already-owned loopback JSON
-// /local/trace companion on the same gamed ops mux.
+// mountLocalTrace registers the already-owned loopback JSON /local/trace
+// companion on each authd or gamed ops mux with a separate span ring.
 //
-// authd and every other service name stay unregistered. The document is
+// Every other service name stays unregistered. The document is
 // observability.OpsTrace: in-memory spans only. Missing exporter config
 // stays fail-closed and this mount does not call SetExporter, so it never
 // dials. An accepted loopback exporter can POST from Export; this mount
@@ -6373,13 +6373,17 @@ func mountLocalMetrics(mux *http.ServeMux, serviceName string) *http.ServeMux {
 // and /debug/pprof/* are not traced. Request bodies are never read. The
 // returned mux is the same pointer, so later RegisterLocal* calls keep
 // working.
-func mountGamedLocalTrace(mux *http.ServeMux, serviceName string) *http.ServeMux {
-	if mux == nil || serviceName != "gamed" {
+func mountLocalTrace(mux *http.ServeMux, serviceName string) *http.ServeMux {
+	if mux == nil || (serviceName != "gamed" && serviceName != "authd") {
 		return mux
 	}
 	trace := observability.NewOpsTrace()
-	trace.SetService("gamed")
-	mux.Handle(observability.LocalTracePath, observability.MountLocalTrace(trace))
+	trace.SetService(serviceName)
+	if serviceName == "authd" {
+		mux.Handle(observability.LocalTracePath, observability.MountAuthdLocalTrace(trace))
+	} else {
+		mux.Handle(observability.LocalTracePath, observability.MountLocalTrace(trace))
+	}
 	return mux
 }
 

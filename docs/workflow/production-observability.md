@@ -152,7 +152,7 @@ Rules:
    `WrapOpsAccessLog`, recording each clean `/local/<name>` response once.
    Reading `/local/metrics` does not count itself. Request and response bodies
    and query strings are not stored; requests need not have empty bodies or
-   queries. Authd has no trace or Prometheus mount. Prometheus text remains
+   queries. Authd has no Prometheus mount. Prometheus text remains
    a separate gamed-only opt-in companion below.
 
 Example safe snapshot shape:
@@ -203,14 +203,18 @@ Rules:
    spans and POSTs that same metadata-only JSON once to the loopback
    collector. A refused dial keeps the in-memory spans and does not retry.
    The POST body never includes the endpoint, a query string, a request body,
-   or a secret. The gamed mount does not call `SetExporter`, so a running
-   daemon never dials.
-6. The gamed ops mux registers this handler at `/local/trace`. `serveOps`
-   already wraps that mux with `WrapOpsAccessLog`, which records one clean
-   `/local/<name>` span on the same snapshot. Reading `/local/trace` does
-   not record itself. authd does not register the path. Request bodies and
-   query strings stay out. The opt-in loopback span POST is not enabled by
-   this mount. Prometheus text is the separate opt-in companion below.
+   or a secret. Neither daemon's trace mount calls `SetExporter` or dials.
+6. The authd and gamed ops muxes each register a separate in-memory handler
+   at `/local/trace`, tagged with their own service name. `serveOps` wraps
+   each mux with `WrapOpsAccessLog`, which records one clean `/local/<name>`
+   span on that mux's snapshot. For authd, only a numeric loopback peer in
+   `RemoteAddr` can create a span; forwarded headers are never trusted. Gamed's
+   existing recording behavior is unchanged. Reading `/local/trace` does not record itself;
+   `/healthz` and `/debug/pprof/*` stay quiet. The loopback GET guard denies
+   non-loopback readers with an empty body. Request bodies, headers, query
+   strings and remote addresses stay out of spans. Neither mount enables the
+   opt-in loopback span POST. Prometheus text is the separate gamed-only
+   companion below; no auth gameplay behavior changes.
 
 ## Opt-in loopback Prometheus text
 

@@ -5,6 +5,7 @@ import (
 	"net"
 	"net/http"
 	"net/http/httptest"
+	"reflect"
 	"strings"
 	"testing"
 	"time"
@@ -148,24 +149,136 @@ func TestGamedOpsMuxMountsLocalTrace(t *testing.T) {
 	}
 }
 
-func TestAuthdOpsMuxDoesNotMountLocalTrace(t *testing.T) {
+func TestAuthdTraceRejectsRemoteOriginRegardlessOfHeaders(t *testing.T) {
+	authMux, gameMux := NewPprofMux("authd"), NewPprofMux("gamed")
+	auth, game := observability.WrapOpsAccessLog(nil, authMux), observability.WrapOpsAccessLog(nil, gameMux)
+	authTrace, gameTrace := observability.MountedOpsTrace(authMux), observability.MountedOpsTrace(gameMux)
+	for _, remote := range []string{"198.51.100.17:1234", "[2001:db8::1]:1234", "", "not-an-ip:1234"} {
+		req := httptest.NewRequest(http.MethodGet, "/local/build-info?secret=query", nil)
+		req.RemoteAddr = remote
+		req.Header.Set("X-Forwarded-For", "127.0.0.1")
+		req.Header.Set("Forwarded", "for=127.0.0.1")
+		rec := httptest.NewRecorder()
+		auth.ServeHTTP(rec, req)
+		if rec.Code != http.StatusForbidden || authTrace.Snapshot().SpanCount != 0 {
+			t.Fatalf("remote %q: status=%d snapshot=%+v", remote, rec.Code, authTrace.Snapshot())
+		}
+	}
+	for _, remote := range []string{"127.0.0.1:1234", "[::1]:1234"} {
+		req := httptest.NewRequest(http.MethodGet, "/local/build-info", nil)
+		req.RemoteAddr = remote
+		req.Header.Set("X-Forwarded-For", "198.51.100.17")
+		rec := httptest.NewRecorder()
+		auth.ServeHTTP(rec, req)
+		if rec.Code != http.StatusOK {
+			t.Fatalf("local %q: status=%d", remote, rec.Code)
+		}
+	}
+	if got := authTrace.Snapshot(); got.SpanCount != 2 {
+		t.Fatalf("auth snapshot=%+v", got)
+	}
+	if got := gameTrace.Snapshot(); got.SpanCount != 0 {
+		t.Fatalf("gamed ring changed: %+v", got)
+	}
+	req := httptest.NewRequest(http.MethodGet, "/local/build-info", nil)
+	req.RemoteAddr = "198.51.100.17:1234"
+	game.ServeHTTP(httptest.NewRecorder(), req)
+	if got := gameTrace.Snapshot(); got.SpanCount != 1 {
+		t.Fatalf("gamed remote behavior changed: %+v", got)
+	}
+	if got := authTrace.Snapshot(); got.SpanCount != 2 {
+		t.Fatalf("auth ring changed: %+v", got)
+	}
+}
+
+func TestAuthdOpsMuxMountsIndependentLocalTrace(t *testing.T) {
 	mux := NewPprofMux("authd")
 	handler := observability.WrapOpsAccessLog(nil, mux)
+	gameMux := NewPprofMux("gamed")
+	gameHandler := observability.WrapOpsAccessLog(nil, gameMux)
+	authTrace := observability.MountedOpsTrace(mux)
+	gameTrace := observability.MountedOpsTrace(gameMux)
+	if authTrace == nil || gameTrace == nil || authTrace == gameTrace {
+		t.Fatal("authd and gamed must have separate mounted traces")
+	}
+	if _, ok := authTrace.Export(); ok {
+		t.Fatal("authd exported without an exporter")
+	}
 
-	status, body := getLocal(handler, "/local/trace")
-	if status != http.StatusNotFound {
-		t.Fatalf("authd trace status = %d, want 404", status)
+	req := httptest.NewRequest(http.MethodGet, "/local/build-info?token=secret-query", strings.NewReader("secret-body"))
+	req.RemoteAddr = "127.0.0.1:1234"
+	req.Header.Set("Authorization", "secret-header")
+	rec := httptest.NewRecorder()
+	handler.ServeHTTP(rec, req)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("authd build-info status = %d, want 200", rec.Code)
 	}
-	if strings.Contains(body, "span_count") {
-		t.Fatal("authd served the gamed trace document")
+	var status int
+	if status, _ = getLocal(gameHandler, "/local/build-info"); status != http.StatusOK {
+		t.Fatalf("gamed build-info status = %d", status)
 	}
-
-	status, _ = getLocal(handler, "/local/build-info")
-	if status != http.StatusOK {
-		t.Fatalf("authd build-info status = %d, want 200", status)
+	mux.HandleFunc("/local/late-probe", func(w http.ResponseWriter, r *http.Request) {
+		w.WriteHeader(http.StatusServiceUnavailable)
+	})
+	if status, _ = getLocal(handler, "/local/late-probe"); status != http.StatusServiceUnavailable {
+		t.Fatalf("authd late probe status = %d", status)
 	}
-	status, _ = getLocal(handler, "/healthz")
-	if status != http.StatusOK {
+	if status, _ = getLocal(handler, "/healthz"); status != http.StatusOK {
 		t.Fatalf("authd healthz status = %d, want 200", status)
+	}
+	if status, _ = getLocal(handler, "/debug/pprof/"); status == http.StatusNotFound {
+		t.Fatal("authd pprof index was not registered")
+	}
+	if status, _ = getLocal(handler, "/local/nested/status"); status != http.StatusNotFound {
+		t.Fatalf("nested status = %d", status)
+	}
+
+	req = httptest.NewRequest(http.MethodGet, "/local/trace?token=secret-query", strings.NewReader("secret-body"))
+	req.Header.Set("Authorization", "secret-header")
+	req.RemoteAddr = "198.51.100.17:1234"
+	rec = httptest.NewRecorder()
+	handler.ServeHTTP(rec, req)
+	if rec.Code != http.StatusForbidden || rec.Body.Len() != 0 {
+		t.Fatalf("non-loopback trace = %d %q", rec.Code, rec.Body.String())
+	}
+	req = httptest.NewRequest(http.MethodPost, "/local/trace", nil)
+	req.RemoteAddr = "127.0.0.1:1234"
+	rec = httptest.NewRecorder()
+	handler.ServeHTTP(rec, req)
+	if rec.Code != http.StatusMethodNotAllowed || rec.Body.Len() != 0 {
+		t.Fatalf("non-GET trace = %d %q", rec.Code, rec.Body.String())
+	}
+
+	status, body := getLocalRaw(handler, "/local/trace?token=secret-query", "secret-body")
+	if status != http.StatusOK || strings.Contains(body, "secret") || strings.Contains(body, "198.51.100.17") {
+		t.Fatalf("authd trace status = %d body = %q", status, body)
+	}
+	var snap observability.OpsTraceSnapshot
+	if err := json.Unmarshal([]byte(body), &snap); err != nil {
+		t.Fatal(err)
+	}
+	if snap.Service != "authd" || snap.Exporter != "fail-closed" || snap.SpanCount != 2 || len(snap.Spans) != 2 {
+		t.Fatalf("authd snapshot = %+v", snap)
+	}
+	for i, want := range []struct {
+		path   string
+		status int
+	}{{"/local/build-info", 1}, {"/local/late-probe", 2}} {
+		span := snap.Spans[i]
+		attrs := map[string]string{"service.name": "authd", "http.method": "GET", "http.target": want.path}
+		if span.Name != "ops.local.request" || span.StatusCode != want.status || !reflect.DeepEqual(span.Attributes, attrs) {
+			t.Fatalf("authd span = %+v, want attributes %+v status %d", span, attrs, want.status)
+		}
+	}
+	_, _ = getLocal(handler, "/local/trace")
+	if got := authTrace.Snapshot(); got.SpanCount != 2 {
+		t.Fatalf("trace reads or quiet endpoints recorded spans: %+v", got)
+	}
+	game := gameTrace.Snapshot()
+	if game.Service != "gamed" || game.Exporter != "fail-closed" || game.SpanCount != 1 || game.Spans[0].Attributes["service.name"] != "gamed" {
+		t.Fatalf("gamed snapshot not independent: %+v", game)
+	}
+	if other := observability.MountedOpsTrace(NewPprofMux("other")); other != nil {
+		t.Fatal("unrelated service unexpectedly mounted trace")
 	}
 }
