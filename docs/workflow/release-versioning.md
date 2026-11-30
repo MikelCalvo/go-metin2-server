@@ -11,6 +11,7 @@ Freeze the first production-ops release-identity contract so operators can tell 
    - `Commit`
    - `BuildDate`
    - `WorkflowRunID`
+   - `WorkflowRunAttempt`
 2. `buildinfo.Current()` returns that metadata-only snapshot.
 3. Shared ops mux registers loopback-only `GET /local/build-info` for both `authd` and `gamed` by default.
 4. `metin2-migrate version` / `metin2-migrate --version` print the same JSON shape.
@@ -31,7 +32,7 @@ Freeze the first production-ops release-identity contract so operators can tell 
    - `com.github.actions.run_attempt` = `${GITHUB_RUN_ATTEMPT}`
 
    CI passes the Actions workflow-run env into those build-args and asserts the five labels after each image build. It does not print or install the provenance note. `Makefile` `docker-build*` forwards the same optional env when present.
-8. Process build-info JSON has one matching metadata-only field, `workflow_run_id`, sourced only from the package-level `WorkflowRunID` stamp. The default is the empty string, so an unstamped or locally built binary does not infer a run id from the environment at runtime. The existing image labels remain unchanged and `workflow_run_attempt` stays image/provenance metadata only.
+8. Process build-info JSON includes metadata-only `workflow_run_id` and `workflow_run_attempt` strings, sourced only from their package-level stamps. Both default to empty and never read the runtime environment. The attempt field is additive; the existing image labels remain unchanged. Makefile, Docker and CI do not yet stamp the process attempt field; build wiring is a separate follow-up.
 
 Response / CLI JSON fields:
 
@@ -40,11 +41,12 @@ Response / CLI JSON fields:
   "version": "v0.1.0",
   "commit": "abcdef012345",
   "build_date": "2026-08-19T12:00:00Z",
-  "workflow_run_id": "9876543210"
+  "workflow_run_id": "9876543210",
+  "workflow_run_attempt": "2"
 }
 ```
 
-Unstamped `go run` / plain `go build` binaries keep the package defaults (`dev` / `none` / `unknown` / empty `workflow_run_id`). Makefile, public CI and both Docker targets forward the optional build-time run id; a missing value remains empty. Docker uses the existing run-id build arg in its shared binary build stage without changing labels.
+Unstamped `go run` / plain `go build` binaries keep the package defaults (`dev` / `none` / `unknown` / empty workflow run id and attempt). Makefile, public CI and both Docker targets forward the optional build-time run id; a missing value remains empty. Docker uses the existing run-id build arg in its shared binary build stage without changing labels.
 
 ## Operator checks
 
@@ -120,7 +122,7 @@ This is not:
 - GitHub Releases / signed artifacts
 - a SemVer tagging automation bot
 - an SBOM generator, a signer, or a verifier (the print-only provenance note above is unsigned and refused when explicitly enabled)
-- adding `workflow_run_attempt` or other Actions context to process build-info JSON
+- adding other Actions context or build wiring for the attempt field to process build-info JSON
 - multi-host / orchestrated deployment automation
 - metrics exporters or distributed tracing
 - a remote version API

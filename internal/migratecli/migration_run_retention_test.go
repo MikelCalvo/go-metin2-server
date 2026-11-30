@@ -171,8 +171,8 @@ func TestRunMigrationRunRetentionReadsRegularFile(t *testing.T) {
 	}
 }
 
-func TestRunMigrationRunRetentionAcceptsWorkflowRunIDBuildInfoField(t *testing.T) {
-	payload := `{"version":"v0.1.0","commit":"abcdef012345","build_date":"2026-08-21T15:30:45Z","workflow_run_id":"9876543210"}`
+func TestRunMigrationRunRetentionAcceptsWorkflowRunAttemptBuildInfoField(t *testing.T) {
+	payload := `{"version":"v0.1.0","commit":"abcdef012345","build_date":"2026-08-21T15:30:45Z","workflow_run_id":"9876543210","workflow_run_attempt":"2"}`
 
 	var stdout bytes.Buffer
 	var stderr bytes.Buffer

@@ -23,6 +23,31 @@ func TestDefaultBuildInfoIsSet(t *testing.T) {
 	}
 }
 
+func TestWorkflowRunAttemptCurrentExactJSON(t *testing.T) {
+	if WorkflowRunAttempt != "" {
+		t.Fatalf("unstamped WorkflowRunAttempt = %q, want empty", WorkflowRunAttempt)
+	}
+	t.Setenv("GITHUB_RUN_ATTEMPT", "runtime-must-not-be-used")
+	originalVersion, originalCommit, originalDate := Version, Commit, BuildDate
+	originalID, originalAttempt := WorkflowRunID, WorkflowRunAttempt
+	t.Cleanup(func() {
+		Version, Commit, BuildDate = originalVersion, originalCommit, originalDate
+		WorkflowRunID, WorkflowRunAttempt = originalID, originalAttempt
+	})
+	Version, Commit, BuildDate, WorkflowRunID = "v0.1.0-test", "abc1234", "2026-08-19T12:00:00Z", "9876543210"
+	for _, attempt := range []string{"", "2"} {
+		WorkflowRunAttempt = attempt
+		raw, err := json.Marshal(Current())
+		if err != nil {
+			t.Fatal(err)
+		}
+		want := `{"version":"v0.1.0-test","commit":"abc1234","build_date":"2026-08-19T12:00:00Z","workflow_run_id":"9876543210","workflow_run_attempt":"` + attempt + `"}`
+		if string(raw) != want {
+			t.Fatalf("JSON = %s, want %s", raw, want)
+		}
+	}
+}
+
 func TestCurrentReturnsPackageIdentity(t *testing.T) {
 	originalVersion := Version
 	originalCommit := Commit

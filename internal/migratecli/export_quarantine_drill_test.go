@@ -186,12 +186,12 @@ func TestRunExportQuarantineDrillReadsStdinBuildInfo(t *testing.T) {
 	}
 }
 
-func TestRunExportQuarantineDrillAcceptsWorkflowRunIDBuildInfoField(t *testing.T) {
+func TestRunExportQuarantineDrillAcceptsWorkflowRunAttemptBuildInfoField(t *testing.T) {
 	var stdout bytes.Buffer
 	var stderr bytes.Buffer
 	code := Run(
 		[]string{"export-quarantine-drill", "--build-info", "-"},
-		strings.NewReader(`{"version":"v0.1.0","commit":"abcdef012345","build_date":"2026-08-25T12:00:00Z","workflow_run_id":"9876543210"}`),
+		strings.NewReader(`{"version":"v0.1.0","commit":"abcdef012345","build_date":"2026-08-25T12:00:00Z","workflow_run_id":"9876543210","workflow_run_attempt":"2"}`),
 		&stdout,
 		&stderr,
 	)
