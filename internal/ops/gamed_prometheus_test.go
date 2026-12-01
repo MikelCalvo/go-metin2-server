@@ -116,27 +116,74 @@ func TestGamedOpsMuxMountsLocalPrometheusFailClosed(t *testing.T) {
 	}
 }
 
-func TestAuthdOpsMuxDoesNotMountLocalPrometheus(t *testing.T) {
+func TestAuthdOpsMuxMountsLocalPrometheusFailClosed(t *testing.T) {
 	mux := NewPprofMux("authd")
 	handler := observability.WrapOpsAccessLog(nil, mux)
-
-	status, body := getLocal(handler, "/local/metrics/prometheus")
-	if status != http.StatusNotFound {
-		t.Fatalf("authd prometheus status = %d, want 404", status)
+	gameMux := NewPprofMux("gamed")
+	game := observability.WrapOpsAccessLog(nil, gameMux)
+	metrics := observability.MountedAuthdOpsMetrics(mux)
+	if metrics == nil || observability.MountedOpsMetrics(mux) != nil || observability.MountedAuthdOpsMetrics(gameMux) != nil {
+		t.Fatal("metrics documents are not isolated by service")
 	}
-	if strings.Contains(body, "metin2_ops") {
-		t.Fatal("authd served prometheus text")
+	status, body := getLocalRaw(handler, "/local/metrics/prometheus?token=secret", "secret-body")
+	if status != http.StatusNotFound || body != "" {
+		t.Fatalf("unset exporter = %d %q, want 404 empty", status, body)
 	}
-	if observability.MountedOpsMetrics(mux) != nil {
-		t.Fatal("authd registered the gamed metrics document")
+	for _, path := range []string{"/local/build-info?token=secret", "/local/missing?token=secret", "/local/nested/missing", "/healthz", "/debug/pprof/"} {
+		getLocalRaw(handler, path, "secret-body")
 	}
-	status, _ = getLocal(handler, "/local/build-info")
+	metrics.SetPrometheusExporter(&observability.LoopbackPrometheusExporter{Endpoint: "http://10.1.2.3:9090/metrics"})
+	status, body = getLocalRaw(handler, "/local/metrics/prometheus?token=secret", "secret-body")
+	if status != http.StatusNotFound || body != "" {
+		t.Fatalf("remote exporter = %d %q", status, body)
+	}
+	metrics.SetPrometheusExporter(&observability.LoopbackPrometheusExporter{Endpoint: "http://127.0.0.1:9090/metrics"})
+	status, body = getLocalRaw(handler, "/local/metrics/prometheus?token=secret", "secret-body")
 	if status != http.StatusOK {
-		t.Fatalf("authd build-info status = %d, want 200", status)
+		t.Fatalf("loopback exporter = %d %q", status, body)
 	}
-	status, _ = getLocal(handler, "/healthz")
-	if status != http.StatusOK {
-		t.Fatalf("authd healthz status = %d, want 200", status)
+	for _, want := range []string{
+		`metin2_ops_local_requests_total{service="authd"} 2`,
+		`metin2_ops_local_errors_total{service="authd"} 1`,
+		`metin2_ops_local_requests_by_path{service="authd",path="/local/build-info"} 1`,
+		`metin2_ops_local_requests_by_path{service="authd",path="/local/missing"} 1`,
+	} {
+		if !strings.Contains(body, want) {
+			t.Fatalf("missing %q in %q", want, body)
+		}
+	}
+	for _, forbidden := range []string{"secret", "token", "9090", "/healthz", "pprof", "/local/nested", "gamed"} {
+		if strings.Contains(body, forbidden) {
+			t.Fatalf("text leaked %q: %q", forbidden, body)
+		}
+	}
+	snap := readMetrics(t, handler)
+	if snap.Service != "authd" || snap.LocalRequestsTotal != 2 || snap.LocalErrorsTotal != 1 || len(snap.LocalRequestsByPath) != 2 || snap.LocalRequestsByPath["/local/build-info"] != 1 || snap.LocalRequestsByPath["/local/missing"] != 1 {
+		t.Fatalf("json counters differ from text: %+v", snap)
+	}
+	for _, tc := range []struct {
+		method, addr string
+		status       int
+	}{
+		{http.MethodGet, "10.1.2.3:9", http.StatusForbidden},
+		{http.MethodPost, "127.0.0.1:9", http.StatusMethodNotAllowed},
+		{http.MethodHead, "127.0.0.1:9", http.StatusMethodNotAllowed},
+	} {
+		req := httptest.NewRequest(tc.method, "/local/metrics/prometheus?token=secret", strings.NewReader("secret-body"))
+		req.RemoteAddr = tc.addr
+		rec := httptest.NewRecorder()
+		handler.ServeHTTP(rec, req)
+		if rec.Code != tc.status || rec.Body.Len() != 0 {
+			t.Fatalf("%s %s = %d %q", tc.method, tc.addr, rec.Code, rec.Body.String())
+		}
+	}
+	gameSnap := readMetrics(t, game)
+	if gameSnap.Service != "gamed" || gameSnap.LocalRequestsTotal != 0 {
+		t.Fatalf("gamed counters changed: %+v", gameSnap)
+	}
+	status, body = getLocal(game, "/local/metrics/prometheus")
+	if status != http.StatusNotFound || body != "" {
+		t.Fatalf("authd config unlocked gamed: %d %q", status, body)
 	}
 }
 
@@ -209,7 +256,7 @@ func TestGamedOpsMuxStartupPrometheusExporterUnlocksSameCounters(t *testing.T) {
 	}
 }
 
-func TestAuthdOpsMuxStartupPrometheusExporterStaysUnmounted(t *testing.T) {
+func TestAuthdOpsMuxStartupPrometheusExporterStaysClosed(t *testing.T) {
 	t.Setenv("METIN2_PROMETHEUS_ENDPOINT", "http://127.0.0.1:9090/metrics")
 	t.Setenv("METIN2_AUTHD_PROMETHEUS_ENDPOINT", "http://127.0.0.1:9090/metrics")
 	mux := NewPprofMux("authd")
@@ -219,7 +266,7 @@ func TestAuthdOpsMuxStartupPrometheusExporterStaysUnmounted(t *testing.T) {
 		t.Fatalf("authd startup: %v", err)
 	}
 	status, body := getLocal(handler, "/local/metrics/prometheus")
-	if status != http.StatusNotFound || strings.Contains(body, "metin2_ops") {
-		t.Fatalf("authd prometheus = %d %q, want unmounted 404", status, body)
+	if status != http.StatusNotFound || body != "" {
+		t.Fatalf("authd prometheus = %d %q, want 404 empty", status, body)
 	}
 }

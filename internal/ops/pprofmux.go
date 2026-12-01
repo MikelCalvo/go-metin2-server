@@ -6356,6 +6356,7 @@ func mountLocalMetrics(mux *http.ServeMux, serviceName string) *http.ServeMux {
 	metrics.SetService(serviceName)
 	if serviceName == "authd" {
 		mux.Handle(observability.LocalMetricsPath, observability.MountAuthdLocalMetrics(metrics))
+		mux.Handle(observability.LocalPrometheusPath, observability.MountLocalPrometheus(metrics))
 	} else {
 		mux.Handle(observability.LocalMetricsPath, observability.MountLocalMetrics(metrics))
 	}
@@ -6393,7 +6394,8 @@ func mountLocalTrace(mux *http.ServeMux, serviceName string) *http.ServeMux {
 // The handler is the one already owned by OpsMetrics.PrometheusHandler. This
 // mount does not call SetPrometheusExporter, so missing config stays
 // fail-closed (404, empty body). It does not replace JSON /local/metrics.
-// authd and every other service name stay unregistered. The mount never
+// Authd mounts its own text handler alongside its JSON document; other service
+// names stay unregistered. The gamed mount never
 // dials, never reads a body, and never echoes a query string. OpenTelemetry
 // export, remote log shipping, and remote admin stay off. /healthz and
 // /debug/pprof/* stay quiet. The returned mux is the same pointer.

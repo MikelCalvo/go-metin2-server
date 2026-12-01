@@ -10,12 +10,29 @@ import (
 // LocalPrometheusPath is the loopback-only Prometheus text exposition that
 // sits beside GET /local/metrics.
 //
-// The gamed ops mux registers PrometheusHandler here. authd does not. The
-// mount does not call SetPrometheusExporter, so a running daemon stays
-// fail-closed until a caller sets a loopback exporter. It is not an
+// Both daemon ops muxes register PrometheusHandler on their own document.
+// Neither mount calls SetPrometheusExporter. Gamed may select an exporter at
+// startup; authd remains fail-closed until explicitly configured. It is not an
 // OpenTelemetry exporter, not remote log shipping, and not a remote admin
 // surface. With no loopback exporter configured, Handler refuses the document.
 const LocalPrometheusPath = "/local/metrics/prometheus"
+
+// MountedAuthdOpsMetrics returns only the authd JSON document mounted at its
+// exact path. It never sets an exporter or exposes gamed's document.
+func MountedAuthdOpsMetrics(mux *http.ServeMux) *OpsMetrics {
+	if mux == nil {
+		return nil
+	}
+	handler, pattern := mux.Handler(&http.Request{Method: http.MethodGet, URL: localMetricsURL(), RemoteAddr: "127.0.0.1:1"})
+	if pattern != LocalMetricsPath {
+		return nil
+	}
+	mount, ok := handler.(*authdLocalMetricsMount)
+	if !ok || mount == nil {
+		return nil
+	}
+	return mount.metrics
+}
 
 // LoopbackPrometheusExporter is the only config this slice accepts. A nil
 // exporter, any other name, or a non-loopback endpoint is fail-closed: the

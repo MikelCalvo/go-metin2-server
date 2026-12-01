@@ -39,7 +39,9 @@ sampled-out requests still run and still contribute to metrics and traces. See
 Both `authd` and `gamed` expose independent metadata-only JSON counters at
 loopback `GET /local/metrics`. Reads do not count themselves; request bodies
 and query strings are not stored. Both daemons mount independent loopback trace
-views; authd does not mount Prometheus.
+and Prometheus views. Authd's Prometheus view stays closed unless its own
+metrics document is explicitly configured in code; no authd startup selection
+or scraper connection is added.
 
 For gamed only, `METIN2_GAMED_TRACE_EXPORT_ENDPOINT` can select an HTTP
 loopback collector such as `http://127.0.0.1:4318/v1/traces`. Unset or blank

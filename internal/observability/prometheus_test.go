@@ -8,6 +8,30 @@ import (
 	"testing"
 )
 
+func TestMountedAuthdOpsMetricsOnlyAcceptsExactAuthdMount(t *testing.T) {
+	if MountedAuthdOpsMetrics(nil) != nil {
+		t.Fatal("nil mux accepted")
+	}
+	metrics := NewOpsMetrics()
+	for _, tc := range []struct {
+		path    string
+		handler http.Handler
+		want    *OpsMetrics
+	}{
+		{LocalMetricsPath, MountAuthdLocalMetrics(metrics), metrics},
+		{LocalMetricsPath, MountLocalMetrics(metrics), nil},
+		{"/", MountAuthdLocalMetrics(metrics), nil},
+		{"/local/metrics/", MountAuthdLocalMetrics(metrics), nil},
+		{LocalMetricsPath, http.HandlerFunc(func(http.ResponseWriter, *http.Request) {}), nil},
+	} {
+		mux := http.NewServeMux()
+		mux.Handle(tc.path, tc.handler)
+		if got := MountedAuthdOpsMetrics(mux); got != tc.want {
+			t.Fatalf("path %q handler %T: got %p want %p", tc.path, tc.handler, got, tc.want)
+		}
+	}
+}
+
 func TestPrometheusTextStaysFailClosedUntilLoopbackExporter(t *testing.T) {
 	metrics := NewOpsMetrics()
 	metrics.SetService("gamed")

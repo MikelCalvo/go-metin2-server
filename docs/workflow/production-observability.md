@@ -152,8 +152,7 @@ Rules:
    `WrapOpsAccessLog`, recording each clean `/local/<name>` response once.
    Reading `/local/metrics` does not count itself. Request and response bodies
    and query strings are not stored; requests need not have empty bodies or
-   queries. Authd has no Prometheus mount. Prometheus text remains
-   a separate gamed-only opt-in companion below.
+   queries. Prometheus text is a separate opt-in companion below.
 
 Example safe snapshot shape:
 
@@ -222,18 +221,17 @@ Rules:
    `/healthz` and `/debug/pprof/*` stay quiet. The loopback GET guard denies
    non-loopback readers with an empty body. Request bodies, headers, query
    strings and remote addresses stay out of spans. Neither mount enables the
-   opt-in loopback span POST. Prometheus text is the separate gamed-only
+   opt-in loopback span POST. Prometheus text is the separate
    companion below; no auth gameplay behavior changes.
 
 ## Opt-in loopback Prometheus text
 
 `OpsMetrics.PrometheusHandler` is the Prometheus text companion beside the
 JSON `/local/metrics` document. It renders the same in-memory counters. The
-gamed ops mux registers it at `/local/metrics/prometheus`. It does not
-replace the JSON handler. authd does not register the path. The gamed mount
-itself does not call `SetPrometheusExporter`; `gamed` chooses the loopback
-exporter once at startup (rule 6), so a running daemon stays fail-closed until
-that explicit opt-in names a loopback endpoint.
+authd and gamed ops muxes register it at `/local/metrics/prometheus` on their
+own independent JSON documents. Neither mount calls `SetPrometheusExporter`.
+Gamed chooses its exporter at startup (rule 6); authd does not select one at
+startup and requires explicit programmatic opt-in on its own document.
 
 `GET /local/metrics/prometheus` (`observability.LocalPrometheusPath`) is
 loopback-only and disabled until `SetPrometheusExporter` accepts a loopback
@@ -263,8 +261,8 @@ Rules:
    text path does not count itself: it is not a clean `/local/<name>`
    segment, so it stays out of `local_requests_by_path` and out of
    `/local/trace`.
-5. The gamed ops mux registers `PrometheusHandler` on the same `OpsMetrics`
-   document as JSON `/local/metrics`. The mount does not set an exporter and
+5. Each ops mux registers `PrometheusHandler` on the same `OpsMetrics`
+   document as its JSON `/local/metrics`. The mount does not set an exporter and
    never dials a scraper. Missing or non-loopback exporter config stays
    `404` with an empty body. JSON `/local/metrics` is unchanged.
    OpenTelemetry span export is the separate opt-in companion above: the
@@ -292,8 +290,10 @@ Rules:
    `prometheus exporter endpoint refused` and do not echo the value; no
    exporter is set. A valid value only unlocks the local text on the same
    counters as JSON `/local/metrics`: no dialing, no new packet or metric
-   format, no remote admin. `authd` never calls this choice and keeps the
-   path unmounted; `/healthz` and `/debug/pprof/*` are unchanged.
+   format, no remote admin. `authd` never calls this choice; its mounted path
+   remains closed until an explicit caller configures its own document via
+   `MountedAuthdOpsMetrics` and `SetPrometheusExporter`. Authd environment
+   variables do not enable it. `/healthz` and `/debug/pprof/*` are unchanged.
 
 Example with no exporter configured: `GET /local/metrics/prometheus` on the
 gamed ops mux from loopback returns `404` and an empty body. Example after

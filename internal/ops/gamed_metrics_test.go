@@ -88,7 +88,7 @@ func TestGamedOpsMuxMountsLocalMetrics(t *testing.T) {
 	}
 }
 
-func TestAuthdOpsMuxDoesNotMountLocalMetrics(t *testing.T) {
+func TestAuthdOpsMuxMountsIndependentLocalMetrics(t *testing.T) {
 	auth := observability.WrapOpsAccessLog(nil, NewPprofMux("authd"))
 	game := observability.WrapOpsAccessLog(nil, NewPprofMux("gamed"))
 	for _, path := range []string{"/local/build-info?secret=query", "/local/missing?secret=query", "/local/nested/missing", "/healthz", "/debug/pprof/"} {
