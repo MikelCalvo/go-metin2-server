@@ -17,8 +17,8 @@ import (
 // GET /local/metrics.
 //
 // It is not a Prometheus exporter, not a remote OTLP endpoint, and not a
-// remote admin surface. The gamed ops mux registers Handler; authd does
-// not. With no loopback exporter configured, FinishSpan stays in memory
+// remote admin surface. Each daemon's ops mux registers its own Handler.
+// With no loopback exporter configured, FinishSpan stays in memory
 // and Export refuses to ship anywhere. An accepted loopback exporter may
 // POST the same in-memory spans to 127.0.0.1, ::1, or localhost only.
 const LocalTracePath = "/local/trace"
