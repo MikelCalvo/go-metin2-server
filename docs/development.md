@@ -43,11 +43,13 @@ and Prometheus views. Authd's Prometheus view stays closed unless its own
 metrics document is explicitly configured in code; no authd startup selection
 or scraper connection is added.
 
-For gamed only, `METIN2_GAMED_TRACE_EXPORT_ENDPOINT` can select an HTTP
+For each daemon, `METIN2_GAMED_TRACE_EXPORT_ENDPOINT` or
+`METIN2_AUTHD_TRACE_EXPORT_ENDPOINT`, respectively, can select an HTTP
 loopback collector such as `http://127.0.0.1:4318/v1/traces`. Unset or blank
 keeps the trace in memory; malformed or remote settings refuse startup without
 printing the value. Setting it does not send anything: only an explicit
-programmatic export posts spans, and the daemon has no automatic export timer.
+programmatic export posts spans, and neither daemon has an automatic export timer.
+Their trace rings and startup settings remain independent.
 See [production observability](workflow/production-observability.md#loopback-opentelemetry-span-companion).
 
 `gamed` unlocks the loopback Prometheus text at `/local/metrics/prometheus` only

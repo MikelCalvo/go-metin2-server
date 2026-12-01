@@ -17,8 +17,8 @@ import (
 // GET /local/metrics.
 //
 // It is not a Prometheus exporter, not a remote OTLP endpoint, and not a
-// remote admin surface. The gamed ops mux registers Handler; authd does
-// not. With no loopback exporter configured, FinishSpan stays in memory
+// remote admin surface. Each daemon's ops mux registers its own Handler.
+// With no loopback exporter configured, FinishSpan stays in memory
 // and Export refuses to ship anywhere. An accepted loopback exporter may
 // POST the same in-memory spans to 127.0.0.1, ::1, or localhost only.
 const LocalTracePath = "/local/trace"
@@ -144,6 +144,22 @@ func (t *OpsTrace) StartSpan(ctx context.Context, name string, attrs map[string]
 		StartUnix:  t.nowUnixNano(),
 		Attributes: cleanTraceAttrs(attrs),
 		StatusCode: 1,
+	}
+	if t.service == "authd" {
+		// Authd can export spans: never retain caller-controlled attributes.
+		method := span.Attributes["http.method"]
+		switch method {
+		case http.MethodGet, http.MethodHead, http.MethodPost, http.MethodPut, http.MethodPatch, http.MethodDelete, http.MethodOptions, http.MethodConnect, http.MethodTrace:
+		default:
+			method = "OTHER"
+		}
+		target := span.Attributes["http.target"]
+		switch target {
+		case "/local/build-info", LocalMetricsPath, LocalPrometheusPath, LocalTracePath:
+		default:
+			target = "/local/_other"
+		}
+		span.Attributes = map[string]string{"http.method": method, "http.target": target}
 	}
 	if t.service != "" {
 		span.Attributes["service.name"] = t.service

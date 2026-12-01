@@ -263,7 +263,7 @@ func TestAuthdOpsMuxMountsIndependentLocalTrace(t *testing.T) {
 	for i, want := range []struct {
 		path   string
 		status int
-	}{{"/local/build-info", 1}, {"/local/late-probe", 2}} {
+	}{{"/local/build-info", 1}, {"/local/_other", 2}} {
 		span := snap.Spans[i]
 		attrs := map[string]string{"service.name": "authd", "http.method": "GET", "http.target": want.path}
 		if span.Name != "ops.local.request" || span.StatusCode != want.status || !reflect.DeepEqual(span.Attributes, attrs) {

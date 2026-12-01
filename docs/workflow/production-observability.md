@@ -203,15 +203,18 @@ Rules:
    collector. A refused dial keeps the in-memory spans and does not retry.
    The POST body never includes the endpoint, a query string, a request body,
    or a secret. Neither daemon's trace mount calls `SetExporter` or dials.
-   Gamed startup alone may select that same mounted exporter with
-   `METIN2_GAMED_TRACE_EXPORT_ENDPOINT`. Unset or whitespace-only leaves the
+   Each daemon may select its own mounted exporter at startup with
+   `METIN2_GAMED_TRACE_EXPORT_ENDPOINT` or `METIN2_AUTHD_TRACE_EXPORT_ENDPOINT`,
+   respectively. These settings never configure the other daemon's ring.
+   Unset or whitespace-only leaves the
    ring fail-closed. A nonblank value is trimmed and must be an HTTP loopback
    target accepted by `LoopbackTraceExporter`, with no credentials, query or
    fragment; the path is empty, `/`, or `/v1/traces`, and any explicit port is
-   numeric in 1–65535. Invalid values or a missing gamed mount refuse startup
+   numeric in 1–65535. Invalid values or a missing matching mount refuse startup
    with a constant error, without echoing the endpoint. Selection, recording,
    and reading the trace do not call `Export` or dial; only an explicit
-   programmatic `Export` sends the stored spans. Authd is unchanged.
+   programmatic `Export` sends the stored spans. No automatic export timer,
+   remote OTLP, SIEM, remote admin, or authentication gameplay change is added.
 6. The authd and gamed ops muxes each register a separate in-memory handler
    at `/local/trace`, tagged with their own service name. `serveOps` wraps
    each mux with `WrapOpsAccessLog`, which records one clean `/local/<name>`
@@ -386,3 +389,5 @@ Example safe trace shape with no exporter configured:
 ### Per-path access-line budget contract
 
 Callers may explicitly configure positive minimum emission intervals for an allowlist of clean `/local/<name>` paths. Missing or invalid entries do not create budgets; unknown paths retain the global sampler behavior. Path budgets and the global sampler both gate emission; only emitted lines consume either budget. Reconfiguration resets path history, and caller maps are copied. No startup configuration is added. Handling, metrics and traces are independent of dropped access lines; query strings and bodies are not used for budgets. This is an in-process logging control, not a request rate limit.
+
+Authd trace attributes use only static mounted route names (build-info, metrics, prometheus, trace); other local paths and nonstandard methods use fixed placeholders. This applies to snapshots and explicit exports, not gamed.
