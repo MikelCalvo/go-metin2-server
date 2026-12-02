@@ -35,7 +35,7 @@ An accepted client `FLY_TARGETING` echoes this packet once to the owner socket b
 - phase: `GAME`
 - header: `0x0412`
 - payload length: `16`
-- status: documented and codec-owned in `internal/proto/combat`; emitted self-only for accepted same-selected-target client `ADD_FLY_TARGETING`
+- status: documented and codec-owned in `internal/proto/combat`; emitted to the owner and eligible visible live peers for accepted same-selected-target client `ADD_FLY_TARGETING`
 
 Payload layout matches `FLY_TARGETING`:
 1. `uint32 shooter_vid` (little-endian)
@@ -43,7 +43,7 @@ Payload layout matches `FLY_TARGETING`:
 3. `int32 x` (little-endian)
 4. `int32 y` (little-endian)
 
-An accepted client `ADD_FLY_TARGETING` naming the same currently selected, visible, in-range living combat target returns one self-only `GC ADD_FLY_TARGETING(shooter_vid = owner_vid, target_vid = target_vid, x = request_x, y = request_y)` followed by one self-only `GC CREATE_FLY(type = 0, start_vid = owner_vid, end_vid = target_vid)`. Coordinates are copied unchanged as fallback position, not interpreted as a second target or hit position. No peer receives either frame from this seam. It does not arm a killing-hit fly intent or alter selection, HP, cadence, or damage. Missing selection, zero or mismatched VID, dead/invisible/out-of-range/stale targets, and owners at the zero-HP floor receive no response. Repeats independently emit the same pair, not a chained list. Multi-target and chained projectile presentation remain later policy.
+An accepted client `ADD_FLY_TARGETING` naming the same currently selected, visible, in-range living combat target returns one `GC ADD_FLY_TARGETING(shooter_vid = owner_vid, target_vid = target_vid, x = request_x, y = request_y)` followed by one self-only `GC CREATE_FLY(type = 0, start_vid = owner_vid, end_vid = target_vid)`. Coordinates are copied unchanged as fallback position, not interpreted as a second target or hit position. A live peer already able to see both the shooter and the selected target receives exactly the same `GC ADD_FLY_TARGETING` echo once, but no `CREATE_FLY` from this seam. Out-of-visibility and zero-HP peers receive neither frame. It does not arm a killing-hit fly intent or alter selection, HP, cadence, or damage. Missing selection, zero or mismatched VID, dead/invisible/out-of-range/stale targets, and owners at the zero-HP floor receive no response. Repeats independently emit the same pair, not a chained list. Multi-target and chained projectile presentation remain later policy.
 
 ### `CREATE_FLY`
 
@@ -82,7 +82,7 @@ The shipped runtime now emits `CREATE_FLY` on four presentation-only seams that 
 The seams are:
 
 1. client `FLY_TARGETING(0x0404)`; the request coordinates are copied into the self-only server echo and are not used as hit timing, travel, or a second target
-2. client `ADD_FLY_TARGETING(0x0405)` naming that same currently selected target; the request coordinates are copied into its self-only server echo, with no chain/list state or killing-hit intent
+2. client `ADD_FLY_TARGETING(0x0405)` naming that same currently selected target; the request coordinates are copied into its matching owner and eligible peer echoes, with no chain/list state or killing-hit intent
 3. client `USE_SKILL(0x0402)` whose `skill_vnum` is the bootstrap presentation value `1`
 4. client `SHOOT(0x0403)` whose `shoot_type` is the bootstrap presentation value `1`; the packet has no target field, so the end VID is the already selected combat target
 
@@ -94,7 +94,7 @@ An accepted client `FLY_TARGETING` also returns, on that same owner socket and b
 
 1. `GC FLY_TARGETING(shooter_vid = owner_vid, target_vid = target_vid, x = request_x, y = request_y)`
 
-An accepted client `ADD_FLY_TARGETING` instead returns its matching `GC ADD_FLY_TARGETING` echo before its own `CREATE_FLY`, both self-only. Accepted primary `FLY_TARGETING`, bootstrap `USE_SKILL(skill_vnum = 1)` and bootstrap `SHOOT(shoot_type = 1)` each queue only `CREATE_FLY` to currently visible live peers that can already see the selected combat target. Peers already at the bootstrap `0`-HP floor stay skipped. Neither skill nor shoot emits server targeting echoes. The companions are presentation only, not a second combat simulation:
+An accepted client `ADD_FLY_TARGETING` instead returns its matching `GC ADD_FLY_TARGETING` echo before its own `CREATE_FLY`; peers receive only the matching echo. Accepted primary `FLY_TARGETING`, bootstrap `USE_SKILL(skill_vnum = 1)` and bootstrap `SHOOT(shoot_type = 1)` each queue only `CREATE_FLY` to currently visible live peers that can already see the selected combat target. Peers already at the bootstrap `0`-HP floor stay skipped. Neither skill nor shoot emits server targeting echoes. The companions are presentation only, not a second combat simulation:
 
 - it does not mutate selected-target HP
 - it does not rewrite the selected target
@@ -122,11 +122,11 @@ This slice does not freeze:
 - skill gameplay beyond the one presentation-only `USE_SKILL(skill_vnum = 1)` → `CREATE_FLY` owner and visible-peer companion; SHOOT peer presentation remains its separate owned path,
 - projectile hit timing or travel duration,
 - visual effect type meanings beyond bootstrap `CREATE_FLY` `type = 0`,
-- multi-target or chained projectile behavior beyond the same-selected-target `ADD_FLY_TARGETING` self-only echo,
+- multi-target or chained projectile behavior beyond the same-selected-target `ADD_FLY_TARGETING` echo,
 - skill damage, resources and cooldowns beyond presentation-only peer fly fanout,
 - peer fanout of the server `FLY_TARGETING` echo,
 - projectile effects on other hit kinds or on unarmed kills,
-- peer fanout for the server `ADD_FLY_TARGETING` echo or its `CREATE_FLY` companion,
+- peer fanout for the `ADD_FLY_TARGETING` `CREATE_FLY` companion,
 - any replacement for `DAMAGE_INFO`, `TARGET`, or `DEAD` as the current combat result surfaces.
 
 ## Success definition
@@ -141,6 +141,6 @@ After this slice:
 - an accepted client `SHOOT` with bootstrap presentation `shoot_type = 1` while that same target is selected emits the same `CREATE_FLY` to the owner and currently visible live peers that can see the target, skipping peers at the bootstrap `0`-HP floor,
 - that `CREATE_FLY` does not mutate HP, cadence, retaliation, selection, points, inventory, or persistence, and it does not spend skill points or start a cooldown,
 - `USE_SKILL` and `SHOOT` queue only `CREATE_FLY` to peers (never a targeting echo), without replacing `DAMAGE_INFO`, `TARGET`, or `DEAD`,
-- an accepted same-selected-target client `ADD_FLY_TARGETING` emits exactly one self-only `GC ADD_FLY_TARGETING` before one self-only `GC CREATE_FLY`; unmatched or unsupported `ADD_FLY_TARGETING`, other `USE_SKILL` vnums, other `SHOOT` types, and non-lethal or rejected `ATTACK` stay fail-closed for fly emission,
+- an accepted same-selected-target client `ADD_FLY_TARGETING` emits exactly one owner `GC ADD_FLY_TARGETING` before one self-only `GC CREATE_FLY` and queues only the matching echo to eligible visible live peers; unmatched or unsupported `ADD_FLY_TARGETING`, other `USE_SKILL` vnums, other `SHOOT` types, and non-lethal or rejected `ATTACK` stay fail-closed for fly emission,
 - one accepted selected-target normal killing hit after an accepted `FLY_TARGETING` intent emits one owner `CREATE_FLY` after its death/clear/damage prefix and before owned reward and queues one matching fly after the existing death/damage prefix to each currently visible live peer; non-lethal, unarmed, ADD-only and rejected hits emit no killing-hit fly,
 - later ranged/projectile/skill slices can start from this tested packet shape and the selected-target rule instead of re-discovering them.

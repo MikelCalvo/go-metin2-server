@@ -4307,6 +4307,10 @@ func (r *sharedWorldRegistry) EnqueueToEntity(entityID uint64, frames [][]byte) 
 }
 
 func (r *sharedWorldRegistry) EnqueueStaticActorFramesToVisiblePeers(actorEntityID uint64, excludeEntityID uint64, frames [][]byte) int {
+	return r.enqueueStaticActorFrames(actorEntityID, excludeEntityID, frames, false)
+}
+
+func (r *sharedWorldRegistry) enqueueStaticActorFrames(actorEntityID uint64, excludeEntityID uint64, frames [][]byte, requireVisibleShooter bool) int {
 	if r == nil || r.entities == nil || actorEntityID == 0 || len(frames) == 0 {
 		return 0
 	}
@@ -4318,9 +4322,20 @@ func (r *sharedWorldRegistry) EnqueueStaticActorFramesToVisiblePeers(actorEntity
 	if !ok {
 		return 0
 	}
+	var shooter loginticket.Character
+	if requireVisibleShooter {
+		entry, ok := r.entities.Player(excludeEntityID)
+		if !ok {
+			return 0
+		}
+		shooter = entry.Character
+	}
 	delivered := 0
 	for _, target := range r.scopesLocked().VisibleTargetsForStaticActor(actor) {
 		if target.Entity.ID == excludeEntityID || characterAtBootstrapHPFloor(target.Character) {
+			continue
+		}
+		if requireVisibleShooter && !r.topology.SharesVisibleWorld(target.Character, shooter) {
 			continue
 		}
 		if r.enqueueToEntityLocked(target.Entity.ID, frames) {

@@ -205,13 +205,13 @@ func TestGameSessionFlowAcceptedFlyTargetingEmitsSelfOnlyCreateFly(t *testing.T)
 	assertDamageInfoFrame(t, peerHitQueued[0], targetVID, int32(worldruntime.TrainingDummyBootstrapDamagePerNormalAttack), "peer hit after fly presentation")
 }
 
-func TestGameSessionFlowAddFlyTargetingSelectedDummySelfOnly(t *testing.T) {
+func TestGameSessionFlowAddFlyTargetingSelectedDummyEchoesToVisiblePeer(t *testing.T) {
 	store := loginticket.NewFileStore(t.TempDir())
 	owner := peerVisibilityCharacter("AddFlyOwner", 0x01030291, 0x02040291, 1100, 2100, 0, 101, 201)
 	peer := peerVisibilityCharacter("AddFlyPeer", 0x01030292, 0x02040292, 1120, 2100, 0, 102, 202)
 	issuePeerTicket(t, store, "add-fly-owner", 0x91919192, owner)
 	issuePeerTicket(t, store, "add-fly-peer", 0x92929293, peer)
-	runtime, err := newGameRuntimeWithAccountStore(config.Service{LegacyAddr: ":13000", PublicAddr: "127.0.0.1"}, store, nil)
+	runtime, err := newGameRuntimeWithAccountStore(config.Service{LegacyAddr: ":13000", PublicAddr: "127.0.0.1", VisibilityMode: "radius", VisibilityRadius: 400, VisibilitySectorSize: 200}, store, nil)
 	if err != nil {
 		t.Fatalf("new add-fly runtime: %v", err)
 	}
@@ -224,8 +224,25 @@ func TestGameSessionFlowAddFlyTargetingSelectedDummySelfOnly(t *testing.T) {
 	defer closeSessionFlow(t, ownerFlow)
 	peerFlow, _ := enterGameWithLoginTicket(t, runtime.SessionFactory(), "add-fly-peer", 0x92929293)
 	defer closeSessionFlow(t, peerFlow)
+	floorPeer := peerVisibilityCharacter("AddFlyFloor", 0x01030293, 0x02040293, 1140, 2100, 0, 103, 203)
+	floorPeer.Points[bootstrapPlayerPointValueIndex] = 0
+	issuePeerTicket(t, store, "add-fly-floor", 0x93939394, floorPeer)
+	floorFlow, _ := enterGameWithLoginTicket(t, runtime.SessionFactory(), "add-fly-floor", 0x93939394)
+	defer closeSessionFlow(t, floorFlow)
+	farPeer := peerVisibilityCharacter("AddFlyFar", 0x01030294, 0x02040294, 1120, 2100, 0, 104, 204)
+	farPeer.MapIndex = bootstrapMapIndex + 1
+	issuePeerTicket(t, store, "add-fly-far", 0x94949495, farPeer)
+	farFlow, _ := enterGameWithLoginTicket(t, runtime.SessionFactory(), "add-fly-far", 0x94949495)
+	defer closeSessionFlow(t, farFlow)
+	targetOnly := peerVisibilityCharacter("AddFlyTargetOnly", 0x01030295, 0x02040295, 1520, 2200, 0, 105, 205)
+	issuePeerTicket(t, store, "add-fly-target-only", 0x95959596, targetOnly)
+	targetOnlyFlow, _ := enterGameWithLoginTicket(t, runtime.SessionFactory(), "add-fly-target-only", 0x95959596)
+	defer closeSessionFlow(t, targetOnlyFlow)
 	flushServerFrames(t, ownerFlow)
 	flushServerFrames(t, peerFlow)
+	flushServerFrames(t, floorFlow)
+	flushServerFrames(t, farFlow)
+	flushServerFrames(t, targetOnlyFlow)
 
 	add := func(vid uint32, x, y int32) [][]byte {
 		t.Helper()
@@ -266,8 +283,17 @@ func TestGameSessionFlowAddFlyTargetingSelectedDummySelfOnly(t *testing.T) {
 		if extra := flushServerFrames(t, ownerFlow); len(extra) != 0 {
 			t.Fatalf("accepted add-fly queued duplicate owner frames: %d", len(extra))
 		}
-		if extra := flushServerFrames(t, peerFlow); len(extra) != 0 {
-			t.Fatalf("accepted add-fly unexpectedly fanned out to peer: %d", len(extra))
+		if extra := flushServerFrames(t, peerFlow); len(extra) != 1 || string(extra[0]) != string(out[0]) {
+			t.Fatalf("accepted add-fly must queue exactly the owner echo (not CREATE_FLY) to peer: %d frames", len(extra))
+		}
+		if extra := flushServerFrames(t, floorFlow); len(extra) != 0 {
+			t.Fatalf("zero-HP peer received ADD_FLY: %d frames", len(extra))
+		}
+		if extra := flushServerFrames(t, farFlow); len(extra) != 0 {
+			t.Fatalf("out-of-visibility peer received ADD_FLY: %d frames", len(extra))
+		}
+		if extra := flushServerFrames(t, targetOnlyFlow); len(extra) != 0 {
+			t.Fatalf("peer outside shooter visibility received ADD_FLY: %d frames", len(extra))
 		}
 	}
 	attack, err := ownerFlow.HandleClientFrame(decodeSingleFrame(t, combatproto.EncodeClientAttack(combatproto.ClientAttackPacket{AttackType: combatproto.ClientAttackTypeNormal, TargetVID: targetVID})))

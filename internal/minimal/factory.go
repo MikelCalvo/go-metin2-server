@@ -10508,14 +10508,18 @@ func newGameRuntimeWithOptionalGroundSQL(cfg config.Service, store loginticket.S
 					stateMu.Lock()
 					defer stateMu.Unlock()
 
-					startVID, endVID, _, ok := selectedTargetCreateFlyPresentation(packet.TargetVID)
+					startVID, endVID, actorEntityID, ok := selectedTargetCreateFlyPresentation(packet.TargetVID)
 					if !ok {
 						return gameflow.FlyTargetingResult{Accepted: false}
+					}
+					echo := encodeBootstrapAddFlyTargetingEcho(startVID, endVID, packet.X, packet.Y)
+					if sharedWorld != nil && actorEntityID != 0 {
+						sharedWorld.enqueueStaticActorFrames(actorEntityID, sharedWorldID, [][]byte{echo}, true)
 					}
 					return gameflow.FlyTargetingResult{
 						Accepted: true,
 						Frames: [][]byte{
-							encodeBootstrapAddFlyTargetingEcho(startVID, endVID, packet.X, packet.Y),
+							echo,
 							encodeBootstrapCreateFly(startVID, endVID),
 						},
 					}
