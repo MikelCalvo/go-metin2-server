@@ -10489,17 +10489,19 @@ func newGameRuntimeWithOptionalGroundSQL(cfg config.Service, store loginticket.S
 					if !ok {
 						return gameflow.FlyTargetingResult{Accepted: false}
 					}
+					echo := encodeBootstrapFlyTargetingEcho(startVID, endVID, packet.X, packet.Y)
 					flyFrame := encodeBootstrapCreateFly(startVID, endVID)
 					// Keep one selected-target fly intent for the next accepted hit.
 					killingFlyTargetVID = endVID
 					killingFlySnapshotVersion = activeCombatTargetSnapshotVersion
 					if sharedWorld != nil && actorEntityID != 0 {
+						sharedWorld.enqueueStaticActorFrames(actorEntityID, sharedWorldID, [][]byte{echo}, true)
 						sharedWorld.EnqueueStaticActorFramesToVisiblePeers(actorEntityID, sharedWorldID, [][]byte{flyFrame})
 					}
 					return gameflow.FlyTargetingResult{
 						Accepted: true,
 						Frames: [][]byte{
-							encodeBootstrapFlyTargetingEcho(startVID, endVID, packet.X, packet.Y),
+							echo,
 							flyFrame,
 						},
 					}

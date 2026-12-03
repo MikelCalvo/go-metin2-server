@@ -12,7 +12,7 @@ import (
 	"github.com/MikelCalvo/go-metin2-server/internal/worldruntime"
 )
 
-func TestGameSessionFlowAcceptedFlyTargetingEmitsSelfOnlyCreateFly(t *testing.T) {
+func TestGameSessionFlowAcceptedFlyTargetingEchoesToVisiblePeer(t *testing.T) {
 	store := loginticket.NewFileStore(t.TempDir())
 	owner := peerVisibilityCharacter("FlyOwner", 0x01030191, 0x02040191, 1100, 2100, 0, 101, 201)
 	peer := peerVisibilityCharacter("FlyPeer", 0x01030192, 0x02040192, 1120, 2100, 0, 102, 202)
@@ -125,10 +125,10 @@ func TestGameSessionFlowAcceptedFlyTargetingEmitsSelfOnlyCreateFly(t *testing.T)
 		t.Fatalf("expected accepted fly-targeting not to queue extra owner frames, got %d", len(queued))
 	}
 	peerFlyQueued := flushServerFrames(t, peerFlow)
-	if len(peerFlyQueued) != 1 {
-		t.Fatalf("expected visible live peer to receive one CREATE_FLY, got %d", len(peerFlyQueued))
+	if len(peerFlyQueued) != 2 || string(peerFlyQueued[0]) != string(flyOut[0]) {
+		t.Fatalf("expected visible live peer to receive matching targeting echo then CREATE_FLY, got %d frames", len(peerFlyQueued))
 	}
-	peerFly, err := combatproto.DecodeServerCreateFly(decodeSingleFrame(t, peerFlyQueued[0]))
+	peerFly, err := combatproto.DecodeServerCreateFly(decodeSingleFrame(t, peerFlyQueued[1]))
 	if err != nil {
 		t.Fatalf("decode peer CREATE_FLY after accepted fly-targeting: %v", err)
 	}
@@ -170,10 +170,10 @@ func TestGameSessionFlowAcceptedFlyTargetingEmitsSelfOnlyCreateFly(t *testing.T)
 		t.Fatalf("unexpected repeat CREATE_FLY: %+v", repeatDecoded)
 	}
 	livePeerRepeat := flushServerFrames(t, peerFlow)
-	if len(livePeerRepeat) != 1 {
-		t.Fatalf("expected live peer to receive one repeat CREATE_FLY, got %d", len(livePeerRepeat))
+	if len(livePeerRepeat) != 2 || string(livePeerRepeat[0]) != string(repeatFly[0]) {
+		t.Fatalf("expected live peer to receive repeat echo and CREATE_FLY, got %d", len(livePeerRepeat))
 	}
-	if _, err := combatproto.DecodeServerCreateFly(decodeSingleFrame(t, livePeerRepeat[0])); err != nil {
+	if _, err := combatproto.DecodeServerCreateFly(decodeSingleFrame(t, livePeerRepeat[1])); err != nil {
 		t.Fatalf("decode live peer repeat CREATE_FLY: %v", err)
 	}
 	if floorQueued := flushServerFrames(t, floorFlow); len(floorQueued) != 0 {
@@ -203,6 +203,111 @@ func TestGameSessionFlowAcceptedFlyTargetingEmitsSelfOnlyCreateFly(t *testing.T)
 		t.Fatalf("expected visible peer to receive only DAMAGE_INFO after dummy hit, got %d", len(peerHitQueued))
 	}
 	assertDamageInfoFrame(t, peerHitQueued[0], targetVID, int32(worldruntime.TrainingDummyBootstrapDamagePerNormalAttack), "peer hit after fly presentation")
+}
+
+func TestGameSessionFlowFlyTargetingPeerVisibilityAndRange(t *testing.T) {
+	store := loginticket.NewFileStore(t.TempDir())
+	owner := peerVisibilityCharacter("PrimaryOwner", 0x01030391, 0x02040391, 1100, 2100, 0, 101, 201)
+	watcher := peerVisibilityCharacter("PrimaryWatcher", 0x01030392, 0x02040392, 1120, 2100, 0, 102, 202)
+	targetOnly := peerVisibilityCharacter("PrimaryTargetOnly", 0x01030393, 0x02040393, 1520, 2200, 0, 103, 203)
+	shooterOnly := peerVisibilityCharacter("PrimaryShooterOnly", 0x01030394, 0x02040394, 800, 2000, 0, 104, 204)
+	far := peerVisibilityCharacter("PrimaryFar", 0x01030395, 0x02040395, 1100, 2100, 0, 105, 205)
+	far.MapIndex = bootstrapMapIndex + 1
+	floor := peerVisibilityCharacter("PrimaryFloor", 0x01030396, 0x02040396, 1120, 2100, 0, 106, 206)
+	floor.Points[bootstrapPlayerPointValueIndex] = 0
+	players := []struct {
+		name      string
+		key       uint32
+		character loginticket.Character
+	}{
+		{"primary-owner", 0x92910001, owner}, {"primary-watcher", 0x92910002, watcher},
+		{"primary-target", 0x92910003, targetOnly}, {"primary-shooter", 0x92910004, shooterOnly},
+		{"primary-far", 0x92910005, far}, {"primary-floor", 0x92910006, floor},
+	}
+	for _, player := range players {
+		issuePeerTicket(t, store, player.name, player.key, player.character)
+	}
+	runtime, err := newGameRuntimeWithAccountStore(config.Service{LegacyAddr: ":13000", PublicAddr: "127.0.0.1", VisibilityMode: "radius", VisibilityRadius: 400, VisibilitySectorSize: 200}, store, nil)
+	if err != nil {
+		t.Fatalf("new runtime: %v", err)
+	}
+	actor, ok := runtime.sharedWorld.RegisterStaticActorWithCombatKind(0, "PrimaryDummy", bootstrapMapIndex, 1200, 2200, 20350, worldruntime.StaticActorCombatKindTrainingDummy)
+	if !ok {
+		t.Fatal("register dummy")
+	}
+	ownerFlow, _ := enterGameWithLoginTicket(t, runtime.SessionFactory(), players[0].name, players[0].key)
+	defer closeSessionFlow(t, ownerFlow)
+	watcherFlow, _ := enterGameWithLoginTicket(t, runtime.SessionFactory(), players[1].name, players[1].key)
+	defer closeSessionFlow(t, watcherFlow)
+	targetFlow, _ := enterGameWithLoginTicket(t, runtime.SessionFactory(), players[2].name, players[2].key)
+	defer closeSessionFlow(t, targetFlow)
+	shooterFlow, _ := enterGameWithLoginTicket(t, runtime.SessionFactory(), players[3].name, players[3].key)
+	defer closeSessionFlow(t, shooterFlow)
+	farFlow, _ := enterGameWithLoginTicket(t, runtime.SessionFactory(), players[4].name, players[4].key)
+	defer closeSessionFlow(t, farFlow)
+	floorFlow, _ := enterGameWithLoginTicket(t, runtime.SessionFactory(), players[5].name, players[5].key)
+	defer closeSessionFlow(t, floorFlow)
+	flush := func() {
+		flushServerFrames(t, ownerFlow)
+		flushServerFrames(t, watcherFlow)
+		flushServerFrames(t, targetFlow)
+		flushServerFrames(t, shooterFlow)
+		flushServerFrames(t, farFlow)
+		flushServerFrames(t, floorFlow)
+	}
+	flush()
+	vid := uint32(actor.EntityID)
+	send := func(target uint32) [][]byte {
+		out, err := ownerFlow.HandleClientFrame(decodeSingleFrame(t, combatproto.EncodeClientFlyTargeting(combatproto.ClientFlyTargetingPacket{TargetVID: target, X: -123456, Y: 234567})))
+		if err != nil {
+			t.Fatalf("primary targeting: %v", err)
+		}
+		return out
+	}
+	if out := send(vid); len(out) != 0 {
+		t.Fatalf("unselected: %d frames", len(out))
+	}
+	if selected, err := ownerFlow.HandleClientFrame(decodeSingleFrame(t, combatproto.EncodeClientTarget(combatproto.ClientTargetPacket{TargetVID: vid}))); err != nil || len(selected) != 1 {
+		t.Fatalf("select: %d frames, %v", len(selected), err)
+	}
+	flushSelfOnlyTargetCreateNew(t, ownerFlow, "PrimaryDummy", vid)
+	for _, invalid := range []uint32{0, vid + 1} {
+		if out := send(invalid); len(out) != 0 {
+			t.Fatalf("invalid VID %d: %d frames", invalid, len(out))
+		}
+	}
+	if extra := flushServerFrames(t, watcherFlow); len(extra) != 0 {
+		t.Fatalf("rejected requests queued %d frames", len(extra))
+	}
+	out := send(vid)
+	if len(out) != 2 {
+		t.Fatalf("accepted owner frames: %d", len(out))
+	}
+	if frames := flushServerFrames(t, watcherFlow); len(frames) != 2 || string(frames[0]) != string(out[0]) || string(frames[1]) != string(out[1]) {
+		t.Fatalf("watcher must get identical echo and fly in order: %d frames", len(frames))
+	}
+	if frames := flushServerFrames(t, targetFlow); len(frames) != 1 || string(frames[0]) != string(out[1]) {
+		t.Fatalf("target-only peer retains fly only: %d frames", len(frames))
+	}
+	if frames := flushServerFrames(t, shooterFlow); len(frames) != 0 {
+		t.Fatalf("shooter-only peer: %d frames", len(frames))
+	}
+	if frames := flushServerFrames(t, farFlow); len(frames) != 0 {
+		t.Fatalf("other-map peer: %d frames", len(frames))
+	}
+	if frames := flushServerFrames(t, floorFlow); len(frames) != 0 {
+		t.Fatalf("zero-HP peer: %d frames", len(frames))
+	}
+	if _, ok := runtime.UpdateStaticActor(actor.EntityID, "PrimaryDummy", bootstrapMapIndex, 1600, 2200, 20350); !ok {
+		t.Fatal("move target out of range")
+	}
+	flush()
+	if out := send(vid); len(out) != 0 {
+		t.Fatalf("out-of-range target: %d frames", len(out))
+	}
+	if frames := flushServerFrames(t, watcherFlow); len(frames) != 0 {
+		t.Fatalf("out-of-range request queued %d frames", len(frames))
+	}
 }
 
 func TestGameSessionFlowAddFlyTargetingSelectedDummyEchoesToVisiblePeer(t *testing.T) {

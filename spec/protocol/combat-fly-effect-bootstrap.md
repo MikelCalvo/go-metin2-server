@@ -1,6 +1,6 @@
 # Combat Fly-Effect Bootstrap
 
-This note freezes the first owned server fly-effect packet shapes for `go-metin2-server` and a narrow runtime emission policy: `CREATE_FLY` accompanies accepted client `FLY_TARGETING`, bootstrap presentation `USE_SKILL` and `SHOOT`, and a selected-target normal `ATTACK` that kills a visible combat actor **after an accepted fly-targeting intent**. Accepted client `FLY_TARGETING`, `USE_SKILL(skill_vnum = 1)` and `SHOOT(shoot_type = 1)` also queue that same `CREATE_FLY` to currently visible live peers that can see the selected target; the owner socket receives a self-only server `FLY_TARGETING` echo only for accepted client `FLY_TARGETING`.
+This note freezes the first owned server fly-effect packet shapes for `go-metin2-server` and a narrow runtime emission policy: `CREATE_FLY` accompanies accepted client `FLY_TARGETING`, bootstrap presentation `USE_SKILL` and `SHOOT`, and a selected-target normal `ATTACK` that kills a visible combat actor **after an accepted fly-targeting intent**. Accepted client `FLY_TARGETING`, `USE_SKILL(skill_vnum = 1)` and `SHOOT(shoot_type = 1)` also queue that same `CREATE_FLY` to currently visible live peers that can see the selected target; accepted primary `FLY_TARGETING` also echoes to the owner and live peers that can see both shooter and target.
 
 It sits next to:
 - `combat-normal-attack-bootstrap.md`
@@ -19,7 +19,7 @@ The packets are:
 - phase: `GAME`
 - header: `0x0411`
 - payload length: `16`
-- status: documented, codec-owned in `internal/proto/combat`, and emitted as one self-only echo
+- status: documented, codec-owned in `internal/proto/combat`, and emitted to the owner and eligible visible live peers
 
 Payload layout:
 1. `uint32 shooter_vid` (little-endian)
@@ -27,7 +27,7 @@ Payload layout:
 3. `int32 x` (little-endian)
 4. `int32 y` (little-endian)
 
-An accepted client `FLY_TARGETING` echoes this packet once to the owner socket beside the already-owned `CREATE_FLY`. `shooter_vid` is the selected owner's visible VID, `target_vid` is the currently selected combat target, and `x` / `y` are the client request coordinates copied through unchanged. The echo is self-only: currently visible peers still receive only the already-owned `CREATE_FLY`. Bootstrap presentation `USE_SKILL`, `SHOOT`, ordinary `ATTACK`, and unsupported `FLY_TARGETING` do not emit it.
+An accepted client `FLY_TARGETING` echoes this packet once to the owner socket before the already-owned `CREATE_FLY`. `shooter_vid` is the selected owner's visible VID, `target_vid` is the currently selected combat target, and `x` / `y` are the client request coordinates copied through unchanged. Each currently visible living peer that can see both shooter and target receives the same echo before its existing `CREATE_FLY`; peers that see the target but not the shooter retain their existing `CREATE_FLY` only. Zero-HP or out-of-view peers receive no new echo. Bootstrap presentation `USE_SKILL`, `SHOOT`, ordinary `ATTACK`, and unsupported `FLY_TARGETING` do not emit it.
 
 ### `ADD_FLY_TARGETING`
 
@@ -81,7 +81,7 @@ The shipped runtime now emits `CREATE_FLY` on four presentation-only seams that 
 
 The seams are:
 
-1. client `FLY_TARGETING(0x0404)`; the request coordinates are copied into the self-only server echo and are not used as hit timing, travel, or a second target
+1. client `FLY_TARGETING(0x0404)`; the request coordinates are copied into the owner and eligible peer echoes and are not used as hit timing, travel, or a second target
 2. client `ADD_FLY_TARGETING(0x0405)` naming that same currently selected target; the request coordinates are copied into its matching owner and eligible peer echoes, with no chain/list state or killing-hit intent
 3. client `USE_SKILL(0x0402)` whose `skill_vnum` is the bootstrap presentation value `1`
 4. client `SHOOT(0x0403)` whose `shoot_type` is the bootstrap presentation value `1`; the packet has no target field, so the end VID is the already selected combat target
@@ -94,7 +94,7 @@ An accepted client `FLY_TARGETING` also returns, on that same owner socket and b
 
 1. `GC FLY_TARGETING(shooter_vid = owner_vid, target_vid = target_vid, x = request_x, y = request_y)`
 
-An accepted client `ADD_FLY_TARGETING` instead returns its matching `GC ADD_FLY_TARGETING` echo before its own `CREATE_FLY`; peers receive only the matching echo. Accepted primary `FLY_TARGETING`, bootstrap `USE_SKILL(skill_vnum = 1)` and bootstrap `SHOOT(shoot_type = 1)` each queue only `CREATE_FLY` to currently visible live peers that can already see the selected combat target. Peers already at the bootstrap `0`-HP floor stay skipped. Neither skill nor shoot emits server targeting echoes. The companions are presentation only, not a second combat simulation:
+An accepted client `ADD_FLY_TARGETING` instead returns its matching `GC ADD_FLY_TARGETING` echo before its own `CREATE_FLY`; peers receive only the matching echo. Accepted primary `FLY_TARGETING` queues the matching echo to living peers that see shooter and target, and retains the existing `CREATE_FLY` fanout to living peers that see the target. Bootstrap `USE_SKILL(skill_vnum = 1)` and `SHOOT(shoot_type = 1)` each queue only `CREATE_FLY` to currently visible live peers that can already see the selected combat target. Peers already at the bootstrap `0`-HP floor stay skipped. Neither skill nor shoot emits server targeting echoes. The companions are presentation only, not a second combat simulation:
 
 - it does not mutate selected-target HP
 - it does not rewrite the selected target
@@ -103,7 +103,7 @@ An accepted client `ADD_FLY_TARGETING` instead returns its matching `GC ADD_FLY_
 - it does not emit knockdown or PvP/duel packets
 - neither targeting echo replaces `CREATE_FLY`, `DAMAGE_INFO`, `TARGET`, or `DEAD`
 
-Unsupported `FLY_TARGETING` and `ADD_FLY_TARGETING` stay fail-closed: missing selection, `target_vid = 0`, VID mismatch, stale/dead/invisible/out-of-range targets, and zero-HP owners return no frames and leave combat state unchanged. `USE_SKILL` uses the same fail-closed rule, and any `skill_vnum` other than bootstrap presentation `1` also stays fail-closed. `SHOOT` uses the same selected-target rule, and any `shoot_type` other than bootstrap presentation `1` also stays fail-closed. Non-lethal or rejected `ATTACK` still do not emit `CREATE_FLY` or a targeting echo; killing `ATTACK` emits no targeting echo. Repeating either accepted targeting request emits another self-only corresponding echo and `CREATE_FLY`. Repeating accepted `USE_SKILL` or `SHOOT` emits another presentation `CREATE_FLY` and still omits targeting echoes; this slice does not own a skill cooldown or a shot cooldown.
+Unsupported `FLY_TARGETING` and `ADD_FLY_TARGETING` stay fail-closed: missing selection, `target_vid = 0`, VID mismatch, stale/dead/invisible/out-of-range targets, and zero-HP owners return no frames and leave combat state unchanged. `USE_SKILL` uses the same fail-closed rule, and any `skill_vnum` other than bootstrap presentation `1` also stays fail-closed. `SHOOT` uses the same selected-target rule, and any `shoot_type` other than bootstrap presentation `1` also stays fail-closed. Non-lethal or rejected `ATTACK` still do not emit `CREATE_FLY` or a targeting echo; killing `ATTACK` emits no targeting echo. Repeating either accepted targeting request emits another corresponding owner and eligible peer echo and owner `CREATE_FLY`; primary requests retain peer `CREATE_FLY`. Repeating accepted `USE_SKILL` or `SHOOT` emits another presentation `CREATE_FLY` and still omits targeting echoes; this slice does not own a skill cooldown or a shot cooldown.
 
 ## Relationship to current combat slices
 
@@ -124,7 +124,6 @@ This slice does not freeze:
 - visual effect type meanings beyond bootstrap `CREATE_FLY` `type = 0`,
 - multi-target or chained projectile behavior beyond the same-selected-target `ADD_FLY_TARGETING` echo,
 - skill damage, resources and cooldowns beyond presentation-only peer fly fanout,
-- peer fanout of the server `FLY_TARGETING` echo,
 - projectile effects on other hit kinds or on unarmed kills,
 - peer fanout for the `ADD_FLY_TARGETING` `CREATE_FLY` companion,
 - any replacement for `DAMAGE_INFO`, `TARGET`, or `DEAD` as the current combat result surfaces.
@@ -135,8 +134,8 @@ After this slice:
 - `FLY_TARGETING`, `ADD_FLY_TARGETING`, and `CREATE_FLY` remain listed in the packet matrix as documented server combat/fly-effect packet shapes,
 - `internal/proto/combat` can encode and decode their exact fixed-width payloads,
 - malformed or wrong-header frames fail closed at the codec layer,
-- an accepted client `FLY_TARGETING` against the currently selected visible combat target emits one self-only `GC FLY_TARGETING(shooter_vid = owner_vid, target_vid = target_vid, x = request_x, y = request_y)` followed by one `GC CREATE_FLY(type = 0, start_vid = owner_vid, end_vid = target_vid)`, and queues only that `CREATE_FLY` frame to currently visible live peers,
-- peers already at the bootstrap `0`-HP floor receive no fly-effect frame, and no peer receives the server `FLY_TARGETING` echo,
+- an accepted client `FLY_TARGETING` against the currently selected visible combat target emits one owner `GC FLY_TARGETING(shooter_vid = owner_vid, target_vid = target_vid, x = request_x, y = request_y)` followed by one `GC CREATE_FLY(type = 0, start_vid = owner_vid, end_vid = target_vid)`; eligible live peers seeing shooter and target receive the same echo before their existing `CREATE_FLY`,
+- peers already at the bootstrap `0`-HP floor receive no fly-effect frame; peers outside shooter visibility receive no new echo and retain existing `CREATE_FLY` behavior,
 - an accepted client `USE_SKILL` with bootstrap presentation `skill_vnum = 1` against that same selected target emits the same `CREATE_FLY` to the owner and currently visible live peers that can see the target, skipping peers already at the `0`-HP floor,
 - an accepted client `SHOOT` with bootstrap presentation `shoot_type = 1` while that same target is selected emits the same `CREATE_FLY` to the owner and currently visible live peers that can see the target, skipping peers at the bootstrap `0`-HP floor,
 - that `CREATE_FLY` does not mutate HP, cadence, retaliation, selection, points, inventory, or persistence, and it does not spend skill points or start a cooldown,
