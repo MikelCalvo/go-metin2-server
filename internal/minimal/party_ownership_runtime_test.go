@@ -26,6 +26,9 @@ func TestKillRewardPartyOwnerSlotUsesDeterministicFNV1a(t *testing.T) {
 	if got := killRewardPartyOwnerName([]string{"SoloKiller"}, vnum, 0); got != "SoloKiller" {
 		t.Fatalf("expected a party of one to keep the killer, got %q", got)
 	}
+	if first, second := killRewardPartyOwnerSlot(vnum, 0, 2), killRewardPartyOwnerSlot(vnum, 1, 2); first == second {
+		t.Fatalf("fixture must distinguish repeated vnum indices, got %d and %d", first, second)
+	}
 }
 
 func TestGameRuntimeImplicitPartyFNV1aPicksLiveMateForSingleKillRewardDrop(t *testing.T) {
@@ -164,7 +167,7 @@ func TestGameRuntimeImplicitPartyFNV1aPicksLiveMateForSingleKillRewardDrop(t *te
 	}
 }
 
-func TestGameRuntimeMultiDropKillRewardKeepsKillerOwnership(t *testing.T) {
+func TestGameRuntimeMultiDropKillRewardAssignsEachIndexedOwner(t *testing.T) {
 	store := loginticket.NewFileStore(t.TempDir())
 	actor := worldruntime.StaticEntity{
 		Entity:        worldruntime.Entity{ID: 0x01050271, Kind: worldruntime.EntityKindStaticActor, VID: 0x01050271, Name: "PartyOwnerMultiDropMob"},
@@ -186,7 +189,7 @@ func TestGameRuntimeMultiDropKillRewardKeepsKillerOwnership(t *testing.T) {
 	if err := accounts.Save(accountstore.Account{Login: "party-multi-mate", Empire: mate.Empire, Characters: []loginticket.Character{mate}}); err != nil {
 		t.Fatalf("seed party-multi mate account: %v", err)
 	}
-	currentTime := time.Unix(1_700_000_771, 0)
+	currentTime := time.Now().UTC()
 	runtime, err := newGameRuntimeWithAccountStore(config.Service{LegacyAddr: ":13000", PublicAddr: "127.0.0.1"}, store, accounts)
 	if err != nil {
 		t.Fatalf("new game runtime: %v", err)
@@ -195,7 +198,7 @@ func TestGameRuntimeMultiDropKillRewardKeepsKillerOwnership(t *testing.T) {
 	if _, ok := runtime.sharedWorld.registerStaticActor(actor.Entity.ID, actor.Entity.Name, actor.Position.MapIndex, actor.Position.X, actor.Position.Y, actor.RaceNum, "", "", actor.CombatKind, actor.SpawnGroupRef, worldruntime.StaticActorDeathReward{}); !ok {
 		t.Fatal("expected party-multi reward mob registration to succeed")
 	}
-	if !runtime.sharedWorld.overrideStaticActorDeathReward(actor.Entity.ID, worldruntime.StaticActorDeathReward{DropVnums: []uint32{27001, 27002}}) {
+	if !runtime.sharedWorld.overrideStaticActorDeathReward(actor.Entity.ID, worldruntime.StaticActorDeathReward{DropVnums: []uint32{27001, 27003}}) {
 		t.Fatal("expected party-multi reward override to apply")
 	}
 
@@ -224,10 +227,62 @@ func TestGameRuntimeMultiDropKillRewardKeepsKillerOwnership(t *testing.T) {
 	if len(killOut) != 7 {
 		t.Fatalf("expected killing hit to return dead, clear target, and two ground-add/ownership pairs, got %d", len(killOut))
 	}
-	for _, idx := range []int{4, 6} {
-		ownership, err := itemproto.DecodeOwnership(decodeSingleFrame(t, killOut[idx]))
-		if err != nil || ownership.OwnerName != killer.Name {
-			t.Fatalf("expected multi-drop kill-reward ownership to stay on the killer, idx=%d got %+v err=%v", idx, ownership, err)
+	owners := []loginticket.Character{mate, killer} // FNV-1a for indices 0 and 1
+	logins := []string{"party-multi-mate", "party-multi-killer"}
+	vnums := []uint32{27001, 27003}
+	vids := make([]uint32, 2)
+	for i, owner := range owners {
+		ground, err := itemproto.DecodeGroundAdd(decodeSingleFrame(t, killOut[3+2*i]))
+		if err != nil || ground.Vnum != vnums[i] || ground.X != killer.X || ground.Y != killer.Y || ground.Z != killer.Z {
+			t.Fatalf("drop %d ground add=%+v err=%v", i, ground, err)
 		}
+		vids[i] = ground.VID
+		ownership, err := itemproto.DecodeOwnership(decodeSingleFrame(t, killOut[4+2*i]))
+		if err != nil || ownership.VID != ground.VID || ownership.OwnerName != owner.Name {
+			t.Fatalf("drop %d expected owner %s, got %+v err=%v", i, owner.Name, ownership, err)
+		}
+		snapshot, ok := runtime.GroundItem(ground.VID)
+		entity, entityOK := runtime.sharedWorld.playerEntityByName(owner.Name)
+		registered := runtime.sharedWorld.groundItemsByVID[ground.VID]
+		if !ok || !entityOK || snapshot.OwnerName != owner.Name || snapshot.OwnerLogin != logins[i] || snapshot.OwnerVID != owner.VID || registered.OwnerCharacterID != owner.ID || registered.OwnerID != entity.Entity.ID {
+			t.Fatalf("drop %d wrong durable/live owner: snapshot=%+v registered=%+v", i, snapshot, registered)
+		}
+	}
+	if vids[0] == vids[1] {
+		t.Fatal("drops must have distinct handles")
+	}
+	if out := pickupGroundItem(t, killerFlow, vids[0]); len(out) != 0 {
+		t.Fatalf("killer must not collect mate's exclusive drop: %d frames", len(out))
+	}
+	if out := pickupGroundItem(t, mateFlow, vids[1]); len(out) != 0 {
+		t.Fatalf("mate must not collect killer's exclusive drop: %d frames", len(out))
+	}
+
+	// Restore the actual durable records, then rejoin in reverse order. Each
+	// exclusive handle must bind only to its own selected character.
+	restored := newSharedWorldRegistry()
+	if err := restored.RestorePersistedGroundItems(runtime.sharedWorld.DurableGroundItemSnapshot().GroundItems); err != nil {
+		t.Fatalf("restore drops: %v", err)
+	}
+	killerID, _ := restored.Join(killer, newPendingServerFrames(), nil)
+	mateID, _ := restored.Join(mate, newPendingServerFrames(), nil)
+	for i, owner := range owners {
+		ownerID, otherID, other := mateID, killerID, killer
+		if i == 1 {
+			ownerID, otherID, other = killerID, mateID, mate
+		}
+		if _, ok := restored.GroundItemPickupFor(otherID, other, vids[i]); ok {
+			t.Fatalf("drop %d rebound to wrong owner", i)
+		}
+		pickup, ok := restored.GroundItemPickupFor(ownerID, owner, vids[i])
+		if !ok || pickup.OwnerID != ownerID {
+			t.Fatalf("drop %d failed owner rebind: %+v ok=%v", i, pickup, ok)
+		}
+	}
+	if out := pickupGroundItem(t, mateFlow, vids[0]); len(out) != 3 {
+		t.Fatalf("mate pickup: %d frames", len(out))
+	}
+	if out := pickupGroundItem(t, killerFlow, vids[1]); len(out) != 3 {
+		t.Fatalf("killer pickup: %d frames", len(out))
 	}
 }

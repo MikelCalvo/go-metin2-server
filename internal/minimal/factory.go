@@ -10674,8 +10674,9 @@ func newGameRuntimeWithOptionalGroundSQL(cfg config.Service, store loginticket.S
 					if !resolution.DeathReward.Empty() {
 						attackFrames := append([][]byte(nil), frames...)
 						type rewardDrop struct {
-							vid  uint32
-							item inventory.ItemInstance
+							vid   uint32
+							item  inventory.ItemInstance
+							index int
 						}
 						rewardDrops := make([]rewardDrop, 0, len(resolution.DeathReward.DropVnums))
 						dropOwnerMetadataValid := validRewardOwnerMetadata(sessionTicket.Login) && validRewardDropOwnerNameMetadata(previousSelected.Name)
@@ -10700,7 +10701,7 @@ func newGameRuntimeWithOptionalGroundSQL(cfg config.Service, store loginticket.S
 								if sharedWorld != nil && sharedWorld.GroundItemExists(groundVID) {
 									continue
 								}
-								rewardDrops = append(rewardDrops, rewardDrop{vid: groundVID, item: item})
+								rewardDrops = append(rewardDrops, rewardDrop{vid: groundVID, item: item, index: index})
 							}
 						}
 						if resolution.DeathReward.Experience != 0 || resolution.DeathReward.Gold != 0 {
@@ -10747,13 +10748,12 @@ func newGameRuntimeWithOptionalGroundSQL(cfg config.Service, store loginticket.S
 							}
 						}
 						if len(rewardDrops) != 0 {
-							partyRoll := len(rewardDrops) == 1
 							for _, drop := range rewardDrops {
 								ownerID := sharedWorldID
 								ownerLogin := sessionTicket.Login
 								owner := previousSelected
-								if partyRoll && ownsLiveSharedWorldSession() {
-									if picked, ok := sharedWorld.PickKillRewardPartyOwner(drop.item.Vnum, 0, sharedWorldID, sessionTicket.Login, previousSelected); ok {
+								if ownsLiveSharedWorldSession() {
+									if picked, ok := sharedWorld.PickKillRewardPartyOwner(drop.item.Vnum, drop.index, sharedWorldID, sessionTicket.Login, previousSelected); ok {
 										ownerID = picked.EntityID
 										ownerLogin = picked.Login
 										owner = picked.Character
