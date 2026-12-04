@@ -38,7 +38,7 @@ rejects.
 
 - no runtime / packet / test change
 - no OR-materials / binary cube headers
-- no anti_pk_drop mutation policy beyond `ITEM_SET` projection; open-presentation `anti_save` `SAFEBOX_CHECKIN` now silently rejects besides that projection
+- `anti_pk_drop` now additionally rejects voluntary carried-item drops conservatively; death/PvP drop policy remains unowned. Open-presentation `anti_save` `SAFEBOX_CHECKIN` silently rejects besides its projection.
 - no refine catalysts / mall / TMP4 CG `SAFEBOX_MONEY`
 
 ## Validation

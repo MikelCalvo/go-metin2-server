@@ -7030,6 +7030,10 @@ func newGameRuntimeWithOptionalGroundSQL(cfg config.Service, store loginticket.S
 				return nil, false
 			}
 			if hasDropTemplate {
+				// Conservatively keep PK-protected items out of the voluntary ground path.
+				if dropTemplate.AntiPKDrop {
+					return nil, false
+				}
 				if message, ok := runtimeTemplateDropRejectText(dropTemplate, selectedPlayer); ok {
 					frames := [][]byte{chatproto.EncodeChatDelivery(chatproto.ChatDeliveryPacket{Type: chatproto.ChatTypeInfo, VID: 0, Empire: 0, Message: message})}
 					frames = prependExchangeCloseFrame(frames)

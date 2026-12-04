@@ -75,6 +75,10 @@ func TestDropInventoryItemWithTemplateRejectsDropTransferGuardsWithoutMutation(t
 		template itemcatalog.Template
 	}{
 		{
+			name:     "anti pk drop",
+			template: itemcatalog.Template{Vnum: 27001, Name: "PK Protected Potion", Stackable: true, MaxCount: 200, AntiPKDrop: true},
+		},
+		{
 			name:     "anti drop",
 			template: itemcatalog.Template{Vnum: 27001, Name: "Bound Potion", Stackable: true, MaxCount: 200, AntiDrop: true},
 		},
