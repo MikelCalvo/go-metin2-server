@@ -45,7 +45,7 @@ func main() {
 		os.Exit(1)
 	}
 
-	opsHandler := ops.NewPprofMuxWithLocalRuntimeIntrospectionAndMapNotice(
+	opsHandler := ops.NewPprofMuxWithLocalRuntimeIntrospectionAndScopedNotice(
 		"gamed",
 		gameRuntime.BroadcastNotice,
 		gameRuntime.RelocateCharacter,
@@ -67,6 +67,7 @@ func main() {
 		func() any { return gameRuntime.CharacterVisibility() },
 		func() any { return gameRuntime.MapOccupancy() },
 		gameRuntime.BroadcastNoticeForMap,
+		gameRuntime.BroadcastNoticeForChannel,
 	)
 	opsHandler = minimal.RegisterGamedFileStorePersistenceOps(opsHandler, gameRuntime)
 	opsHandler = ops.RegisterLocalLoginTicketStoreIssuedBeforePreviewEndpoint(

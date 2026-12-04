@@ -3677,6 +3677,61 @@ func TestLocalNoticeEndpointMapScopeIsOptInAndDoesNotChangeGlobalDefault(t *test
 	}
 }
 
+func TestLocalNoticeEndpointChannelScopeValidation(t *testing.T) {
+	globalCalls, mapCalls, channelCalls := 0, 0, 0
+	mux := NewPprofMuxWithLocalRuntimeIntrospectionAndScopedNotice("gamed", func(string) int { globalCalls++; return 3 }, nil, nil, nil, nil, nil, nil,
+		func(uint32, string) int { mapCalls++; return 1 },
+		func(id uint8, message string) (int, bool) {
+			channelCalls++
+			if message != "hello" {
+				t.Fatalf("message %q", message)
+			}
+			return 2, id == 7
+		})
+	for _, tc := range []struct {
+		method, target, remote, body string
+		status                       int
+		channels                     int
+	}{
+		{"POST", "/local/notice?channel_id=7", "127.0.0.1:42", " hello ", 200, 1},
+		{"POST", "/local/notice?channel_id=8", "127.0.0.1:42", "hello", 400, 2},
+		{"POST", "/local/notice?channel_id=0", "127.0.0.1:42", "hello", 400, 2},
+		{"POST", "/local/notice?channel_id=256", "127.0.0.1:42", "hello", 400, 2},
+		{"POST", "/local/notice?channel_id=-1", "127.0.0.1:42", "hello", 400, 2},
+		{"POST", "/local/notice?channel_id=", "127.0.0.1:42", "hello", 400, 2},
+		{"POST", "/local/notice?channel_id=7&channel_id=7", "127.0.0.1:42", "hello", 400, 2},
+		{"POST", "/local/notice?channel_id=7&map_index=1", "127.0.0.1:42", "hello", 400, 2},
+		{"POST", "/local/notice?channel_id=7&other=1", "127.0.0.1:42", "hello", 400, 2},
+		{"POST", "/local/notice?channel_id=7;map_index=1", "127.0.0.1:42", "hello", 400, 2},
+		{"POST", "/local/notice?channel_id=7&", "127.0.0.1:42", "hello", 400, 2},
+		{"POST", "/local/notice?", "127.0.0.1:42", "hello", 400, 2},
+		{"GET", "/local/notice?channel_id=7", "127.0.0.1:42", "hello", 405, 2},
+		{"POST", "/local/notice?channel_id=7", "203.0.113.1:42", "hello", 403, 2},
+		{"POST", "/local/notice?channel_id=7", "127.0.0.1:42", "  ", 400, 2},
+		{"POST", "/local/notice?channel_id=7", "127.0.0.1:42", string([]byte{0xff}), 400, 2},
+		{"POST", "/local/notice?channel_id=7", "127.0.0.1:42", strings.Repeat("a", maxLocalNoticeBodyBytes+1), 413, 2},
+	} {
+		req := httptest.NewRequest(tc.method, tc.target, strings.NewReader(tc.body))
+		req.RemoteAddr = tc.remote
+		rec := httptest.NewRecorder()
+		mux.ServeHTTP(rec, req)
+		if rec.Code != tc.status || channelCalls != tc.channels || globalCalls != 0 || mapCalls != 0 {
+			t.Fatalf("%s: status=%d calls=%d global=%d map=%d", tc.target, rec.Code, channelCalls, globalCalls, mapCalls)
+		}
+		if tc.status == 200 && rec.Body.String() != "queued 2\n" {
+			t.Fatalf("body %q", rec.Body.String())
+		}
+	}
+	legacy := NewPprofMuxWithLocalNotice("gamed", func(string) int { globalCalls++; return 1 })
+	req := httptest.NewRequest("POST", "/local/notice?channel_id=7", strings.NewReader("hello"))
+	req.RemoteAddr = "127.0.0.1:42"
+	rec := httptest.NewRecorder()
+	legacy.ServeHTTP(rec, req)
+	if rec.Code != 400 || globalCalls != 0 {
+		t.Fatalf("missing callback: status=%d global=%d", rec.Code, globalCalls)
+	}
+}
+
 func TestLocalNoticeEndpointRejectsNonLoopbackRemoteAddr(t *testing.T) {
 	broadcaster := &stubNoticeBroadcaster{delivered: 1}
 	mux := NewPprofMuxWithLocalNotice("gamed", broadcaster.BroadcastNotice)

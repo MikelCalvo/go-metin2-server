@@ -63,7 +63,20 @@ Malformed, empty, repeated, unknown or out-of-range query parameters return
 scoped request instead of falling back to global. Method, loopback, body-size,
 UTF-8 and empty-body checks remain in force. The map callback is explicitly
 wired by `gamed`; other mux constructors keep global-only behavior. This is
-one process-local map policy, not channel routing, scheduling or a remote API.
+one process-local map policy, not inter-process routing, scheduling or a remote API.
+
+## Opt-in local channel scope
+
+`POST /local/notice?channel_id=N` accepts one nonzero decimal uint8 channel ID.
+Only `BootstrapTopology.LocalChannelID()` is supported; a different channel
+returns `400` without delivery or global fallback. The local channel sends the
+same trimmed notice once to each living connected GAME session across maps and
+returns `queued N\n`. Missing channel support, zero, malformed or repeated
+parameters, unknown parameters, and combining map and channel scopes return
+`400` without delivery. Unscoped and map-scoped behavior and existing method,
+loopback, body-size, UTF-8 and empty-body checks remain unchanged. This is
+process-local only: no inter-process routing, scheduling, remote admin, or
+map-plus-channel composition is provided.
 
 ## Scope notes
 
@@ -87,11 +100,12 @@ This slice freezes:
 - client-originated `CHAT_TYPE_NOTICE` remaining rejected
 - runtime-owned connected-target selection through `internal/worldruntime.Scopes.ConnectedTargets()`, while keeping the current bootstrap-global notice policy unchanged
 - opt-in map-scoped notices on the same loopback endpoint (`?map_index=N`), using the existing effective-map topology and keeping the unscoped global notice default
-- one narrow dead-owner carve-out for both global and map-scoped notices: still-connected zero-HP owners reached through the current practice-mob retaliation loop are skipped as recipients
+- opt-in local channel-scoped notices as described above
+- one narrow dead-owner carve-out for global, map-scoped and channel-scoped notices: still-connected zero-HP owners reached through the current practice-mob retaliation loop are skipped as recipients
 
 It does not yet freeze:
 - GM/operator notice tooling beyond the local-only ops endpoint
 - remote admin HTTP/CLI notice triggers
-- map-scoped notice policy is now limited to the opt-in local `map_index` request described above; channel-scoped notice policies remain deferred
+- cross-process channel routing and combined map-plus-channel notice policies
 - timed, scheduled, or event-driven notice generation
 - localization or template systems

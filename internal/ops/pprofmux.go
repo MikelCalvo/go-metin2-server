@@ -6141,6 +6141,11 @@ func NewPprofMuxWithLocalRuntimeIntrospection(serviceName string, broadcastNotic
 // NewPprofMuxWithLocalRuntimeIntrospectionAndMapNotice keeps unscoped notices
 // global and mounts map delivery only when explicitly supplied by gamed.
 func NewPprofMuxWithLocalRuntimeIntrospectionAndMapNotice(serviceName string, broadcastNotice func(string) int, relocateCharacter func(string, uint32, int32, int32) bool, previewRelocation func(string, uint32, int32, int32) (any, bool), transferCharacter func(string, uint32, int32, int32) (any, bool), connectedCharacters func() any, characterVisibility func() any, mapOccupancy func() any, broadcastMapNotice func(uint32, string) int) *http.ServeMux {
+	return NewPprofMuxWithLocalRuntimeIntrospectionAndScopedNotice(serviceName, broadcastNotice, relocateCharacter, previewRelocation, transferCharacter, connectedCharacters, characterVisibility, mapOccupancy, broadcastMapNotice, nil)
+}
+
+// Scoped notice callbacks are optional; unsupported scopes fail closed.
+func NewPprofMuxWithLocalRuntimeIntrospectionAndScopedNotice(serviceName string, broadcastNotice func(string) int, relocateCharacter func(string, uint32, int32, int32) bool, previewRelocation func(string, uint32, int32, int32) (any, bool), transferCharacter func(string, uint32, int32, int32) (any, bool), connectedCharacters func() any, characterVisibility func() any, mapOccupancy func() any, broadcastMapNotice func(uint32, string) int, broadcastChannelNotice func(uint8, string) (int, bool)) *http.ServeMux {
 	mux := http.NewServeMux()
 
 	mux.HandleFunc("/healthz", func(w http.ResponseWriter, _ *http.Request) {
@@ -6190,24 +6195,41 @@ func NewPprofMuxWithLocalRuntimeIntrospectionAndMapNotice(serviceName string, br
 				w.WriteHeader(http.StatusBadRequest)
 				return
 			}
-			// Only a single explicit map_index selects local fanout. Reject
+			// Only a single explicit scope selects local fanout. Reject
 			// unknown/duplicate parameters instead of accidentally broadcasting
 			// a malformed scoped request to every connected player.
 			var delivered int
-			if r.URL.RawQuery == "" {
+			if r.URL.RawQuery == "" && !r.URL.ForceQuery {
 				delivered = broadcastNotice(message)
 			} else {
 				query, err := url.ParseQuery(r.URL.RawQuery)
-				if err != nil || len(query) != 1 || len(query["map_index"]) != 1 || broadcastMapNotice == nil {
+				if err != nil || len(query) != 1 || strings.HasPrefix(r.URL.RawQuery, "&") || strings.HasSuffix(r.URL.RawQuery, "&") || strings.Contains(r.URL.RawQuery, "&&") {
 					w.WriteHeader(http.StatusBadRequest)
 					return
 				}
-				mapIndex, err := strconv.ParseUint(query["map_index"][0], 10, 32)
-				if err != nil || mapIndex == 0 {
+				if values, ok := query["map_index"]; ok && len(values) == 1 && broadcastMapNotice != nil {
+					mapIndex, err := strconv.ParseUint(values[0], 10, 32)
+					if err != nil || mapIndex == 0 {
+						w.WriteHeader(http.StatusBadRequest)
+						return
+					}
+					delivered = broadcastMapNotice(uint32(mapIndex), message)
+				} else if values, ok := query["channel_id"]; ok && len(values) == 1 && broadcastChannelNotice != nil {
+					channelID, err := strconv.ParseUint(values[0], 10, 8)
+					if err != nil || channelID == 0 {
+						w.WriteHeader(http.StatusBadRequest)
+						return
+					}
+					var supported bool
+					delivered, supported = broadcastChannelNotice(uint8(channelID), message)
+					if !supported {
+						w.WriteHeader(http.StatusBadRequest)
+						return
+					}
+				} else {
 					w.WriteHeader(http.StatusBadRequest)
 					return
 				}
-				delivered = broadcastMapNotice(uint32(mapIndex), message)
 			}
 			w.Header().Set("Content-Type", "text/plain; charset=utf-8")
 			_, _ = fmt.Fprintf(w, "queued %d\n", delivered)

@@ -839,6 +839,13 @@ func (r *gameRuntime) BroadcastNoticeForMap(mapIndex uint32, message string) int
 	return r.sharedWorld.EnqueueSystemNoticeForMap(mapIndex, message)
 }
 
+func (r *gameRuntime) BroadcastNoticeForChannel(channelID uint8, message string) (int, bool) {
+	if r == nil || r.sharedWorld == nil {
+		return 0, false
+	}
+	return r.sharedWorld.EnqueueSystemNoticeForChannel(channelID, message)
+}
+
 func (r *gameRuntime) MigrationStatus() (dbmigrations.Plan, error) {
 	if r != nil && strings.TrimSpace(r.config.DatabaseDriver) != "" {
 		db, err := sql.Open(strings.TrimSpace(r.config.DatabaseDriver), strings.TrimSpace(r.config.DatabaseDSN))

@@ -7125,6 +7125,15 @@ func (r *sharedWorldRegistry) EnqueueSystemNoticeForMap(mapIndex uint32, message
 	return r.enqueueSystemNotice(message, mapIndex, true)
 }
 
+// Every connected character in this bootstrap process belongs to its local
+// channel. Refuse other channels instead of silently broadcasting globally.
+func (r *sharedWorldRegistry) EnqueueSystemNoticeForChannel(channelID uint8, message string) (int, bool) {
+	if r == nil || channelID == 0 || channelID != r.topology.LocalChannelID() {
+		return 0, false
+	}
+	return r.EnqueueSystemNotice(message), true
+}
+
 func (r *sharedWorldRegistry) enqueueSystemNotice(message string, mapIndex uint32, mapScoped bool) int {
 	message = strings.TrimSpace(message)
 	if r == nil || message == "" {
