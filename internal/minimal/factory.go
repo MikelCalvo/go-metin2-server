@@ -5855,6 +5855,8 @@ func newGameRuntimeWithOptionalGroundSQL(cfg config.Service, store loginticket.S
 			return prependMerchantCloseFrame(frames)
 		}
 		clearActiveCombatTarget := func() {
+			// An undelivered marker location is stale after any session-side clear.
+			pending.takeMatching(isServerTargetUpdateFrame)
 			killingFlyTargetVID = 0
 			killingFlySnapshotVersion = 0
 			engagedEntityIDs := make([]uint64, 0)
@@ -10592,6 +10594,7 @@ func newGameRuntimeWithOptionalGroundSQL(cfg config.Service, store loginticket.S
 					if !resolution.Accepted || resolution.Packet == nil {
 						return gameflow.TargetResult{Accepted: false}
 					}
+					pending.takeMatching(isServerTargetUpdateFrame)
 					if activeCombatTargetVID != resolution.Packet.TargetVID || activeCombatTargetSnapshotVersion != resolution.SnapshotVersion {
 						killingFlyTargetVID = 0
 						killingFlySnapshotVersion = 0
@@ -10617,6 +10620,9 @@ func newGameRuntimeWithOptionalGroundSQL(cfg config.Service, store loginticket.S
 					activeCombatTargetMarkerVID = 0
 					if maybeEnqueueAcceptedTargetCreateNew(pending, resolution) {
 						activeCombatTargetMarkerVID = resolution.Packet.TargetVID
+						if sharedWorld != nil && sharedWorldID != 0 {
+							sharedWorld.setSessionCombatTargetMarker(sharedWorldID, activeCombatTargetMarkerVID)
+						}
 					}
 					return gameflow.TargetResult{Accepted: true, Frames: [][]byte{combatproto.EncodeServerTarget(*resolution.Packet)}}
 				},
@@ -16642,6 +16648,10 @@ func maybeEnqueueAcceptedTargetCreateNew(pending *pendingServerFrames, resolutio
 	}
 	pending.Enqueue([][]byte{raw})
 	return true
+}
+
+func isServerTargetUpdateFrame(raw []byte) bool {
+	return len(raw) >= 2 && binary.LittleEndian.Uint16(raw[:2]) == combatproto.HeaderServerTargetUpdate
 }
 
 func isServerTargetCreateNewFrame(raw []byte) bool {

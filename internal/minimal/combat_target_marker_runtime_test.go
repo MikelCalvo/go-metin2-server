@@ -404,6 +404,105 @@ func TestGameSessionFlowSelectedChaseStepQueuesSelfOnlyTargetUpdate(t *testing.T
 	}
 }
 
+func TestOperatorPositionTargetMarkerUpdate(t *testing.T) {
+	for _, tc := range []struct {
+		name, actorName string
+		clear, crossMap bool
+		clearAfterMove  bool
+		newX            int32
+		wantUpdate      bool
+	}{
+		{name: "selected", actorName: "OperatorMarkerMob", wantUpdate: true},
+		{name: "cleared", actorName: "OperatorMarkerMob", clear: true},
+		{name: "clear-before-drain", actorName: "OperatorMarkerMob", clearAfterMove: true},
+		{name: "cross-map", actorName: "OperatorMarkerMob", crossMap: true},
+		{name: "out-of-combat-range-but-visible", actorName: "OperatorMarkerMob", newX: 1550},
+		{name: "out-of-aoi", actorName: "OperatorMarkerMob", newX: 1400},
+		{name: "unencodable", actorName: "OperatorMarkerNameLongerThanThirtyTwoBytes"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			store := loginticket.NewFileStore(t.TempDir())
+			owner := peerVisibilityCharacter("OperatorMarkerOwner", 0x010301B3, 0x020401B3, 1900, 2800, 0, 101, 201)
+			peer := peerVisibilityCharacter("OperatorMarkerPeer", 0x010301B4, 0x020401B4, 1880, 2800, 0, 102, 202)
+			owner.MapIndex, peer.MapIndex = 42, 42
+			issuePeerTicket(t, store, "operator-marker-owner", 0xB3B3B3B3, owner)
+			issuePeerTicket(t, store, "operator-marker-peer", 0xB4B4B4B4, peer)
+			runtime, err := newGameRuntimeWithAccountStoreAndContentStores(config.Service{LegacyAddr: ":13000", PublicAddr: "127.0.0.1", VisibilityMode: "radius", VisibilityRadius: 400, VisibilitySectorSize: 200}, store, nil, staticstore.NewMemoryStore(), interactionstore.NewMemoryStore())
+			if err != nil {
+				t.Fatal(err)
+			}
+			_, err = runtime.ImportContentBundle(contentbundle.Bundle{SpawnGroups: []contentbundle.SpawnGroup{{Ref: "practice.operator_marker", Name: tc.actorName, MapIndex: 42, X: 1700, Y: 2800, RaceNum: 20350, CombatProfile: string(worldruntime.StaticActorCombatProfilePracticeMob)}}})
+			if err != nil {
+				t.Fatal(err)
+			}
+			group, ok := runtime.SpawnGroupByRef("practice.operator_marker")
+			if !ok {
+				t.Fatal("missing actor")
+			}
+			vid := uint32(group.EntityID)
+			ownerFlow, _ := enterGameWithLoginTicket(t, runtime.SessionFactory(), "operator-marker-owner", 0xB3B3B3B3)
+			defer closeSessionFlow(t, ownerFlow)
+			peerFlow, _ := enterGameWithLoginTicket(t, runtime.SessionFactory(), "operator-marker-peer", 0xB4B4B4B4)
+			defer closeSessionFlow(t, peerFlow)
+			flushServerFrames(t, ownerFlow)
+			flushServerFrames(t, peerFlow)
+			out, err := ownerFlow.HandleClientFrame(decodeSingleFrame(t, combatproto.EncodeClientTarget(combatproto.ClientTargetPacket{TargetVID: vid})))
+			if err != nil || len(out) != 1 {
+				t.Fatalf("selection failed: %v %d", err, len(out))
+			}
+			if len(tc.actorName) <= 32 {
+				flushSelfOnlyTargetCreateNew(t, ownerFlow, tc.actorName, vid)
+			} else if frames := drainPendingTargetCreateNew(ownerFlow); len(frames) != 0 {
+				t.Fatal("unexpected marker create")
+			}
+			if tc.clear {
+				if _, err := ownerFlow.HandleClientFrame(decodeSingleFrame(t, combatproto.EncodeClientTarget(combatproto.ClientTargetPacket{}))); err != nil {
+					t.Fatal(err)
+				}
+				flushServerFrames(t, ownerFlow)
+			}
+			mapIndex := uint32(42)
+			if tc.crossMap {
+				mapIndex = 43
+			}
+			newX := tc.newX
+			if newX == 0 {
+				newX = 1800
+			}
+			if _, ok := runtime.UpdateStaticActor(group.EntityID, tc.actorName, mapIndex, newX, 2800, 20350); !ok {
+				t.Fatal("update failed")
+			}
+			if tc.clearAfterMove {
+				if _, err := ownerFlow.HandleClientFrame(decodeSingleFrame(t, combatproto.EncodeClientTarget(combatproto.ClientTargetPacket{}))); err != nil {
+					t.Fatal(err)
+				}
+			}
+			frames := flushServerFrames(t, ownerFlow)
+			if tc.wantUpdate {
+				assertSelfOnlyTargetUpdate(t, frames, int32(vid), 1800, 2800)
+				if len(frames) != 4 {
+					t.Fatalf("expected MOVE, speed, update, clear: %d", len(frames))
+				}
+				if move, err := movep.DecodeMoveAck(decodeSingleFrame(t, frames[0])); err != nil || move.VID != vid || move.X != 1800 {
+					t.Fatalf("bad move: %+v %v", move, err)
+				}
+				assertOperatorPositionChangeSpeed(t, frames[1], vid)
+				if _, err := combatproto.DecodeServerTargetUpdate(decodeSingleFrame(t, frames[2])); err != nil {
+					t.Fatal(err)
+				}
+				if clear, err := combatproto.DecodeServerTarget(decodeSingleFrame(t, frames[3])); err != nil || clear.TargetVID != 0 {
+					t.Fatalf("bad clear: %+v %v", clear, err)
+				}
+			} else if containsTargetUpdate(t, frames, int32(vid)) {
+				t.Fatal("unexpected target update")
+			}
+			if frames := flushServerFrames(t, peerFlow); containsTargetUpdate(t, frames, int32(vid)) {
+				t.Fatal("peer received marker update")
+			}
+		})
+	}
+}
+
 func containsTargetUpdate(t *testing.T, frames [][]byte, markerID int32) bool {
 	t.Helper()
 	for _, raw := range frames {

@@ -1,6 +1,6 @@
 # Combat Target-Marker Bootstrap
 
-This note freezes the owned server target-marker packet shapes for `go-metin2-server` and the narrow runtime emission policy: self-only `TARGET_CREATE_NEW` after accepted non-zero client `TARGET`, self-only `TARGET_UPDATE` on an already-selected actor's same-map chase step, and self-only `TARGET_DELETE` when that owner explicitly clears the selected marker with `TARGET(0)`.
+This note freezes the owned server target-marker packet shapes for `go-metin2-server` and the narrow runtime emission policy: self-only `TARGET_CREATE_NEW` after accepted non-zero client `TARGET`, self-only `TARGET_UPDATE` on an already-selected actor's same-map chase step or operator position-only MOVE, and self-only `TARGET_DELETE` when that owner explicitly clears the selected marker with `TARGET(0)`.
 
 It sits next to:
 - `combat-training-dummy-bootstrap.md`
@@ -10,7 +10,7 @@ It sits next to:
 
 ## Scope
 
-This slice owns the fixed server-to-client target-marker packet codecs plus combat-selection create, selected-target chase location update, and explicit owner clear emission rules.
+This slice owns the fixed server-to-client target-marker packet codecs plus combat-selection create, selected-target chase and operator position location update, and explicit owner clear emission rules.
 
 The packets are map/UI presentation helpers consumed by the game client while already in `GAME`. They stay separate from the current selected-combat-target acknowledgement `TARGET(0x0A10)`, which remains the HP/selection carrier used by accepted target selection and normal attacks.
 
@@ -45,7 +45,7 @@ Encoding requires the name to fit the fixed 33-byte field with a terminating NUL
 - header: `0x0A11`
 - payload length: `12`
 - total frame length: `16`
-- status: documented, codec-owned in `internal/proto/combat`, and emitted once as a self-only companion on one successful same-map selected-target chase step
+- status: documented, codec-owned in `internal/proto/combat`, and emitted as a self-only companion on an eligible same-map selected-target chase or operator position step
 
 Payload layout:
 1. `int32 id` (little-endian)
@@ -87,7 +87,9 @@ On that accepted request the owner socket already receives:
 
 The same accepted selection queues one self-only `GC TARGET_CREATE_NEW` through the pending server-frame path when the actor name fits the fixed marker field. A valid combat actor with a name of 33 or more bytes still receives the selected-target HP ack, but its marker encoder rejects the name and no create is queued. Visible peers receive no marker fanout. An accepted explicit `TARGET(0)` clears the selection without an HP echo and queues exactly one self-only `GC TARGET_DELETE(id = int32(previous_target_vid))` **only if that selection successfully queued a create**. A failed create, including a long-name selection that replaces a previously marked target, cannot invent a delete for the current selection. Clearing again without a selected marker queues nothing. A rejected clear (including a dead or non-live owner) must neither clear nor enqueue a delete. No peer receives the delete. A pending create, if not yet drained, precedes its delete. Implicit target invalidation, death, restart, quest and map paths do not create this explicit-clear delete.
 
-One successful same-map pending-frame chase step that already queues retained-viewer `MOVE` for an actor the living owner still has selected now also queues exactly one self-only `GC TARGET_UPDATE` to that owner. The update uses the already-created marker id (`id = int32(target_vid)`) and the stepped coordinates (`x`, `y`). It is delivered on that same pending-frame flush after the chase `MOVE` and after any same-flush delayed-retaliation frames, using the owned codec. It does not replace `TARGET(0x0A10)` as the HP carrier, does not emit `TARGET_DELETE`, and does not fan the marker out to peers who can see the chase `MOVE` but do not hold that selection. A chase step with no living selected owner, a stationary complete plan, homeward, return-step, and operator/runtime position `MOVE` still omit `TARGET_UPDATE`. Owners already at the bootstrap `0`-HP floor stay skipped.
+One successful same-map pending-frame chase step that already queues retained-viewer `MOVE` for an actor the living owner still has selected now also queues exactly one self-only `GC TARGET_UPDATE` to that owner. The update uses the already-created marker id (`id = int32(target_vid)`) and the stepped coordinates (`x`, `y`). It is delivered on that same pending-frame flush after the chase `MOVE` and after any same-flush delayed-retaliation frames, using the owned codec. It does not replace `TARGET(0x0A10)` as the HP carrier, does not emit `TARGET_DELETE`, and does not fan the marker out to peers who can see the chase `MOVE` but do not hold that selection. A chase step with no living selected owner, a stationary complete plan, homeward, and return-step still omit `TARGET_UPDATE`. Owners already at the bootstrap `0`-HP floor stay skipped.
+
+For the existing live, same-map spawn-backed operator/runtime position-only `MOVE`, a retained living viewer within combat target range whose current selection has a successfully created marker receives one self-only `TARGET_UPDATE` with that marker id and the new coordinates, after `MOVE` and `CHANGE_SPEED` and before the existing selection clear. Other retained viewers receive only their existing movement frames. Removed and added viewers keep their existing AOI delete/add; cross-map and presentation rebuilds do not send a marker update. Selection without an encodable marker, an already cleared or different selection, and a dead owner cannot receive one. An accepted explicit clear or new selection before the pending frames drain discards the queued update. This presentation companion does not alter the existing release of combat engagement or selection.
 
 The companion is presentation only, not a second combat simulation:
 
@@ -106,7 +108,7 @@ Current accepted combat behavior stays on the already-owned surfaces:
 - zero-HP edges continue to use `DEAD(vid)` plus `TARGET(0, 0)`,
 - projectile, PvP, duel, stun, quest, and minimap marker lifecycle remain on their own slices.
 
-This slice adds accepted non-zero `TARGET` → self-only `TARGET_CREATE_NEW`, already-selected same-map chase step → self-only `TARGET_UPDATE`, and accepted explicit `TARGET(0)` → self-only `TARGET_DELETE` for that selected marker. Other clear causes, quest/minimap lifecycle and peer fanout remain deferred.
+This slice adds accepted non-zero `TARGET` → self-only `TARGET_CREATE_NEW`, already-selected same-map chase or operator position step → self-only `TARGET_UPDATE`, and accepted explicit `TARGET(0)` → self-only `TARGET_DELETE` for that selected marker. Other clear causes, quest/minimap lifecycle and peer fanout remain deferred.
 
 ## Non-goals
 
@@ -118,7 +120,7 @@ This slice does not freeze:
 - replacing selected-combat-target `TARGET(0x0A10)` with marker packets,
 - using marker packets as combat hit, death, or reward feedback,
 - `TARGET_DELETE` on implicit target clears, death or other lifecycle events,
-- emitting `TARGET_UPDATE` on hits, player `MOVE` / `SYNC_POSITION`, homeward, return-step, or operator position changes.
+- emitting `TARGET_UPDATE` on hits, player `MOVE` / `SYNC_POSITION`, homeward, return-step, or cross-map operator changes.
 
 ## Success definition
 
@@ -128,5 +130,6 @@ After this slice:
 - malformed or wrong-header frames fail closed at the codec layer,
 - an accepted non-zero client `TARGET` still returns one self-only `GC TARGET(target_vid, hp_percent)` and queues one self-only `GC TARGET_CREATE_NEW` using the already-owned actor name/VID and `type = character` when the name is encodable (up to 32 bytes),
 - one successful same-map chase step for that still-selected living owner queues exactly one self-only `GC TARGET_UPDATE(id = int32(target_vid), x, y)` at the stepped coordinates without replacing the HP carrier,
+- one eligible operator position-only MOVE queues the same update for the retained living selected owner with a successfully created marker, before the existing selection clear; other AOI and movement behavior remains unchanged,
 - accepted explicit owner `TARGET(0)` after a successfully queued selected non-zero marker queues exactly one self-only `TARGET_DELETE` for that marker id, without an HP echo; unencodable actor names still get HP acks but do not produce a marker or a delete, and repeated or rejected clears do not queue a delete,
 - rejected selection, ordinary hits, homeward/return-step movement, implicit clears, and peer sockets still omit marker deletes.

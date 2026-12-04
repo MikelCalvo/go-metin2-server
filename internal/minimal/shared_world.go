@@ -71,6 +71,7 @@ type sharedWorldRegistry struct {
 	staticActorDeathReward             map[uint64]worldruntime.StaticActorDeathReward
 	staticActorKillQuestCredit         map[uint64]staticActorKillQuestCredit
 	sessionCombatTargets               map[uint64]uint32
+	sessionCombatTargetMarkers         map[uint64]uint32
 	sessionCombatRetaliations          map[uint64]combatRetaliationTimer
 	sessionMerchantWindows             map[uint64]bool
 	sessionSafeboxWindows              map[uint64]bool
@@ -245,6 +246,7 @@ type staticActorCombatStateSnapshot struct {
 	ProximityAggroSuppress map[uint64]map[uint64]struct{}
 	DeathReward            map[uint64]worldruntime.StaticActorDeathReward
 	SessionTargets         map[uint64]uint32
+	SessionTargetMarkers   map[uint64]uint32
 	SessionRetaliations    map[uint64]combatRetaliationTimer
 	NextSnapshotID         uint64
 }
@@ -1764,6 +1766,7 @@ func (r *sharedWorldRegistry) captureStaticActorCombatStateLocked() staticActorC
 		ProximityAggroSuppress: cloneUint64Uint64SetMap(r.staticActorProximityAggroSuppress),
 		DeathReward:            cloneStaticActorDeathRewardMap(r.staticActorDeathReward),
 		SessionTargets:         cloneUint64Uint32Map(r.sessionCombatTargets),
+		SessionTargetMarkers:   cloneUint64Uint32Map(r.sessionCombatTargetMarkers),
 		SessionRetaliations:    cloneCombatRetaliationTimerMap(r.sessionCombatRetaliations),
 		NextSnapshotID:         r.nextStaticActorCombatSnapshotID,
 	}
@@ -1781,6 +1784,7 @@ func (r *sharedWorldRegistry) restoreStaticActorCombatStateLocked(snapshot stati
 	r.staticActorProximityAggroSuppress = cloneUint64Uint64SetMap(snapshot.ProximityAggroSuppress)
 	r.staticActorDeathReward = cloneStaticActorDeathRewardMap(snapshot.DeathReward)
 	r.sessionCombatTargets = cloneUint64Uint32Map(snapshot.SessionTargets)
+	r.sessionCombatTargetMarkers = cloneUint64Uint32Map(snapshot.SessionTargetMarkers)
 	r.sessionCombatRetaliations = cloneCombatRetaliationTimerMap(snapshot.SessionRetaliations)
 	r.nextStaticActorCombatSnapshotID = snapshot.NextSnapshotID
 }
@@ -3017,6 +3021,7 @@ func (r *sharedWorldRegistry) clearSessionCombatTargetLocked(entityID uint64) {
 	if r.sessionCombatTargets != nil {
 		delete(r.sessionCombatTargets, entityID)
 	}
+	delete(r.sessionCombatTargetMarkers, entityID)
 	if r.sessionCombatRetaliations != nil {
 		delete(r.sessionCombatRetaliations, entityID)
 	}
@@ -3045,6 +3050,7 @@ func (r *sharedWorldRegistry) setSessionCombatTargetLocked(entityID uint64, targ
 		r.clearSessionCombatTargetLocked(entityID)
 		return
 	}
+	delete(r.sessionCombatTargetMarkers, entityID)
 	if r.sessionCombatTargets == nil {
 		r.sessionCombatTargets = make(map[uint64]uint32)
 	}
@@ -3072,6 +3078,7 @@ func (r *sharedWorldRegistry) clearSelectedCombatTargetsLocked(targetVID uint32,
 			continue
 		}
 		delete(r.sessionCombatTargets, entityID)
+		delete(r.sessionCombatTargetMarkers, entityID)
 		if r.sessionCombatRetaliations != nil {
 			delete(r.sessionCombatRetaliations, entityID)
 		}
@@ -3322,6 +3329,22 @@ func (r *sharedWorldRegistry) SetSessionCombatTarget(entityID uint64, targetVID 
 	}
 	r.setSessionCombatTargetLocked(entityID, targetVID)
 	return true
+}
+
+// Record only a marker that was actually queued for the still-current selection.
+func (r *sharedWorldRegistry) setSessionCombatTargetMarker(entityID uint64, targetVID uint32) {
+	if r == nil || entityID == 0 || targetVID == 0 {
+		return
+	}
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	if selected, ok := r.sessionCombatTargetLocked(entityID); !ok || selected != targetVID {
+		return
+	}
+	if r.sessionCombatTargetMarkers == nil {
+		r.sessionCombatTargetMarkers = make(map[uint64]uint32)
+	}
+	r.sessionCombatTargetMarkers[entityID] = targetVID
 }
 
 func (r *sharedWorldRegistry) SetMerchantWindowOpen(entityID uint64, open bool) bool {
@@ -5908,6 +5931,13 @@ func (r *sharedWorldRegistry) updateStaticActor(entityID uint64, name string, ma
 					continue
 				}
 				r.enqueueToEntityLocked(target.Entity.ID, frames)
+				selected, ok := r.sessionCombatTargetLocked(target.Entity.ID)
+				if ok && selected == markerTargetVID(actor) && r.sessionCombatTargetMarkers[target.Entity.ID] == selected &&
+					worldruntime.StaticActorWithinInteractionRange(target.Character, actor, staticActorCombatTargetMaxDistance) {
+					if markerRaw, ok := encodeSelectedTargetMarkerUpdateFrame(actor); ok {
+						r.enqueueToEntityLocked(target.Entity.ID, [][]byte{markerRaw})
+					}
+				}
 			}
 		}
 	} else {
@@ -6873,6 +6903,7 @@ func (r *sharedWorldRegistry) AttemptSelectedStaticActorAttack(subjectID uint64,
 			}
 			targetedSessionIDs[entityID] = struct{}{}
 			delete(r.sessionCombatTargets, entityID)
+			delete(r.sessionCombatTargetMarkers, entityID)
 			if r.sessionCombatRetaliations != nil {
 				delete(r.sessionCombatRetaliations, entityID)
 			}
