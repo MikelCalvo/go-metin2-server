@@ -6,6 +6,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"os"
+	"os/exec"
 	"strings"
 	"testing"
 	"time"
@@ -13,6 +14,31 @@ import (
 	"github.com/MikelCalvo/go-metin2-server/internal/observability"
 	"github.com/MikelCalvo/go-metin2-server/internal/ops"
 )
+
+func TestGamedPathBudgetStartupRefusal(t *testing.T) {
+	if os.Getenv("GAMED_BUDGET_CHILD") == "1" {
+		main()
+		return
+	}
+	cmd := exec.Command(os.Args[0], "-test.run=^TestGamedPathBudgetStartupRefusal$")
+	for _, env := range os.Environ() {
+		if !strings.HasPrefix(env, "METIN2_") && !strings.HasPrefix(env, "GAMED_BUDGET_CHILD=") {
+			cmd.Env = append(cmd.Env, env)
+		}
+	}
+	cmd.Env = append(cmd.Env, "GAMED_BUDGET_CHILD=1", "METIN2_GAMED_ACCESS_LOG_PATH_BUDGETS=/local/a=secret")
+	output, err := cmd.CombinedOutput()
+	if err == nil || !strings.Contains(string(output), "access log path budgets refused") || strings.Contains(string(output), "secret") {
+		t.Fatalf("unsafe startup refusal: err=%v output=%q", err, output)
+	}
+	// An invalid runtime setting stops execution after the valid budget guard.
+	cmd = exec.Command(os.Args[0], "-test.run=^TestGamedPathBudgetStartupRefusal$")
+	cmd.Env = append(cmd.Env, "GAMED_BUDGET_CHILD=1", "METIN2_ACCESS_LOG_PATH_BUDGETS=invalid", "METIN2_GAMED_ACCESS_LOG_PATH_BUDGETS=/local/a=1s,/local/b=2s", "METIN2_VISIBILITY_MODE=invalid")
+	output, err = cmd.CombinedOutput()
+	if err == nil || strings.Contains(string(output), "access log path budgets refused") || !strings.Contains(string(output), "invalid game runtime configuration") {
+		t.Fatalf("valid budget did not pass startup guard: err=%v output=%q", err, output)
+	}
+}
 
 func TestGamedTraceStartupUnset(t *testing.T) {
 	const key = "METIN2_GAMED_TRACE_EXPORT_ENDPOINT"

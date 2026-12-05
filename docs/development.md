@@ -36,6 +36,12 @@ that line is emitted. With no sampler, every request keeps the old line shape;
 sampled-out requests still run and still contribute to metrics and traces. See
 [production observability](workflow/production-observability.md#loopback-local-access-logs).
 
+Optional startup path budgets use `METIN2_AUTHD_ACCESS_LOG_PATH_BUDGETS` or
+`METIN2_GAMED_ACCESS_LOG_PATH_BUDGETS`, then `METIN2_ACCESS_LOG_PATH_BUDGETS`:
+for example `/local/build-info=1s,/local/notice=250ms`. A blank override
+turns them off. Invalid lists refuse startup without printing their contents;
+see the [budget contract](workflow/production-observability.md#per-path-access-line-budget-contract).
+
 Both `authd` and `gamed` expose independent metadata-only JSON counters at
 loopback `GET /local/metrics`. Reads do not count themselves; request bodies
 and query strings are not stored. Both daemons mount independent loopback trace

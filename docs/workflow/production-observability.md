@@ -106,9 +106,9 @@ Rules:
    duration such as `1s` or `250ms` enables a single process-wide interval;
    zero, negative, or malformed values refuse startup with the constant
    `access log sampler interval refused` without echoing the value. No
-   dropped-line count appears in the access line. No per-path or
-   probabilistic choice is made. The sampler only changes the access line,
-   never the handler, metrics, or trace.
+   dropped-line count appears in the access line. Per-path budgets can also
+   be enabled as described below; neither gate changes the handler, metrics,
+   or trace.
 
 Example safe access line shape:
 
@@ -372,7 +372,7 @@ Example safe trace shape with no exporter configured:
 - logging `/healthz` or `/debug/pprof/*`
 - request/response body capture or query-string logging
 - ~~turning the access-line sampler on from `authd` / `gamed` startup~~ Done for one opt-in interval chosen at startup; missing config retains the every-request line.
-- probabilistic sampling; per-path budgets remain caller-supplied only (no daemon startup configuration)
+- probabilistic sampling (per-path budgets are opt-in at startup)
 - changing the migration CLI redaction helper beyond its existing DSN scrub
 - remote admin authentication or token auth
 - ~~packaging that installs enabled `newsyslog` / `logrotate` entries by default~~ Done for one print-only, disabled-by-default packaging note beside the already-owned fragments (`contrib/lab-daemons/newsyslog.conf.d/metin2-log-rotation.pkg-message.sample`, `installed=NO`, `authd_enable="NO"` / `gamed_enable="NO"`). See [Print-only rotation packaging note](lab-daemon-unit-samples.md#print-only-rotation-packaging-note). A FreeBSD port / `pkg` that installs those entries enabled, or starts daemons, stays deferred.
@@ -388,6 +388,8 @@ Example safe trace shape with no exporter configured:
 
 ### Per-path access-line budget contract
 
-Callers may explicitly configure positive minimum emission intervals for an allowlist of clean `/local/<name>` paths. Missing or invalid entries do not create budgets; unknown paths retain the global sampler behavior. Path budgets and the global sampler both gate emission; only emitted lines consume either budget. Reconfiguration resets path history, and caller maps are copied. No startup configuration is added. Handling, metrics and traces are independent of dropped access lines; query strings and bodies are not used for budgets. This is an in-process logging control, not a request rate limit.
+Callers may explicitly configure positive minimum emission intervals for an allowlist of clean `/local/<name>` paths. Path budgets and the global sampler both gate emission; only emitted lines consume either budget. Unknown paths retain the global sampler behavior. Reconfiguration resets path history, and caller maps are copied. Handling, metrics and traces are independent of dropped access lines; query strings and bodies are not used for budgets. This is an in-process logging control, not a request rate limit.
+
+At startup `authd` and `gamed` select `METIN2_AUTHD_ACCESS_LOG_PATH_BUDGETS` or `METIN2_GAMED_ACCESS_LOG_PATH_BUDGETS`, respectively, falling back to `METIN2_ACCESS_LOG_PATH_BUDGETS`. An unset or whitespace-only winning value disables path budgets; a blank service override also disables the shared setting. A nonblank value is a comma-separated list such as `/local/build-info=1s,/local/notice=250ms` with no embedded whitespace. It is limited to 4096 bytes and 32 distinct entries. Each path must satisfy the existing clean one-segment local-path validator and each Go duration must be positive. Empty entries, duplicates, malformed paths or durations, and oversized lists reject startup atomically with `access log path budgets refused`, without printing the value. No network destination is configured.
 
 Authd trace attributes use only static mounted route names (build-info, metrics, prometheus, trace); other local paths and nonstandard methods use fixed placeholders. This applies to snapshots and explicit exports, not gamed.

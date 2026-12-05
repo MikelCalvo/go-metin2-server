@@ -18,6 +18,31 @@ import (
 	"github.com/MikelCalvo/go-metin2-server/internal/ops"
 )
 
+func TestAuthdPathBudgetStartupRefusal(t *testing.T) {
+	if os.Getenv("AUTHD_BUDGET_CHILD") == "1" {
+		main()
+		return
+	}
+	cmd := exec.Command(os.Args[0], "-test.run=^TestAuthdPathBudgetStartupRefusal$")
+	for _, env := range os.Environ() {
+		if !strings.HasPrefix(env, "METIN2_") && !strings.HasPrefix(env, "AUTHD_BUDGET_CHILD=") {
+			cmd.Env = append(cmd.Env, env)
+		}
+	}
+	cmd.Env = append(cmd.Env, "AUTHD_BUDGET_CHILD=1", "METIN2_AUTHD_ACCESS_LOG_PATH_BUDGETS=/local/a=secret")
+	output, err := cmd.CombinedOutput()
+	if err == nil || !strings.Contains(string(output), "access log path budgets refused") || strings.Contains(string(output), "secret") {
+		t.Fatalf("unsafe startup refusal: err=%v output=%q", err, output)
+	}
+	// Reaching the later trace guard proves main accepted the valid override.
+	cmd = exec.Command(os.Args[0], "-test.run=^TestAuthdPathBudgetStartupRefusal$")
+	cmd.Env = append(cmd.Env, "AUTHD_BUDGET_CHILD=1", "METIN2_ACCESS_LOG_PATH_BUDGETS=invalid", "METIN2_AUTHD_ACCESS_LOG_PATH_BUDGETS=/local/a=1s,/local/b=2s", "METIN2_AUTHD_TRACE_EXPORT_ENDPOINT=invalid")
+	output, err = cmd.CombinedOutput()
+	if err == nil || !strings.Contains(string(output), "trace exporter configuration refused") {
+		t.Fatalf("valid budget did not pass startup guard: err=%v output=%q", err, output)
+	}
+}
+
 func TestAuthdTraceStartupBoundary(t *testing.T) {
 	if os.Getenv("AUTHD_TRACE_CHILD") == "1" {
 		main()
