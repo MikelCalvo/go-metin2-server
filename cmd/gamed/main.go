@@ -38,6 +38,13 @@ func main() {
 		os.Exit(1)
 	}
 
+	interval, err := gamedTraceExportInterval()
+	if err != nil {
+		logger.Error("invalid periodic trace configuration", "err", err)
+		fmt.Fprintln(os.Stderr, err)
+		os.Exit(1)
+	}
+
 	ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGINT, syscall.SIGTERM)
 	defer stop()
 
@@ -784,11 +791,57 @@ func main() {
 		fmt.Fprintln(os.Stderr, err)
 		os.Exit(1)
 	}
-	if err := service.RunWithOpsHandler(ctx, cfg, logger, gameRuntime.SessionFactory(), opsHandler); err != nil {
+	stopTrace := startGamedPeriodicTrace(ctx, observability.MountedOpsTrace(opsHandler), interval)
+	err = service.RunWithOpsHandler(ctx, cfg, logger, gameRuntime.SessionFactory(), opsHandler)
+	stopTrace()
+	if err != nil {
 		logger.Error("service stopped with error", "err", err)
 		fmt.Fprintln(os.Stderr, err)
 		os.Exit(1)
 	}
+}
+
+// gamedTraceExportInterval enables periodic export only when explicitly set.
+// A one-second minimum bounds failure traffic; the upper bound catches mistakes.
+func gamedTraceExportInterval() (time.Duration, error) {
+	raw := strings.TrimSpace(os.Getenv("METIN2_GAMED_TRACE_EXPORT_INTERVAL"))
+	if raw == "" {
+		return 0, nil
+	}
+	interval, err := time.ParseDuration(raw)
+	if err != nil || interval < time.Second || interval > 24*time.Hour {
+		return 0, errors.New("periodic trace interval refused")
+	}
+	return interval, nil
+}
+
+// startGamedPeriodicTrace owns one serial worker. Waiting a full interval after
+// every attempt prevents catch-up bursts after a slow or failing collector.
+// Export has a 250ms request timeout; stop waits for any in-flight call.
+func startGamedPeriodicTrace(ctx context.Context, trace *observability.OpsTrace, interval time.Duration) func() {
+	if interval <= 0 || trace == nil || trace.Snapshot().Service != "gamed" || trace.Snapshot().Exporter != "loopback" {
+		return func() {}
+	}
+	workerCtx, cancel := context.WithCancel(ctx)
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		timer := time.NewTimer(interval)
+		defer timer.Stop()
+		for {
+			select {
+			case <-workerCtx.Done():
+				return
+			case <-timer.C:
+				if workerCtx.Err() != nil {
+					return
+				}
+				trace.Export()
+				timer.Reset(interval)
+			}
+		}
+	}()
+	return func() { cancel(); <-done }
 }
 
 // applyStartupTraceExporter configures only the trace already mounted by gamed.

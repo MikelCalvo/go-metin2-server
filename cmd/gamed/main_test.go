@@ -1,13 +1,17 @@
 package main
 
 import (
+	"context"
 	"encoding/json"
+	"io"
 	"net"
 	"net/http"
 	"net/http/httptest"
 	"os"
 	"os/exec"
 	"strings"
+	"sync"
+	"syscall"
 	"testing"
 	"time"
 
@@ -38,6 +42,308 @@ func TestGamedPathBudgetStartupRefusal(t *testing.T) {
 	if err == nil || strings.Contains(string(output), "access log path budgets refused") || !strings.Contains(string(output), "invalid game runtime configuration") {
 		t.Fatalf("valid budget did not pass startup guard: err=%v output=%q", err, output)
 	}
+}
+
+func TestGamedPeriodicTraceRealStartup(t *testing.T) {
+	if os.Getenv("GAMED_PERIODIC_CHILD") == "1" {
+		main()
+		return
+	}
+	listener, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	addr := listener.Addr().String()
+	listener.Close()
+	posts := make(chan string, 8)
+	collector := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		body, _ := io.ReadAll(r.Body)
+		posts <- string(body)
+		w.WriteHeader(http.StatusNoContent)
+	}))
+	defer collector.Close()
+	ctx, cancel := context.WithTimeout(context.Background(), 12*time.Second)
+	defer cancel()
+	cmd := exec.CommandContext(ctx, os.Args[0], "-test.run=^TestGamedPeriodicTraceRealStartup$")
+	for _, env := range os.Environ() {
+		if !strings.HasPrefix(env, "METIN2_") && !strings.HasPrefix(env, "GAMED_PERIODIC_CHILD=") {
+			cmd.Env = append(cmd.Env, env)
+		}
+	}
+	cmd.Env = append(cmd.Env, "GAMED_PERIODIC_CHILD=1", "METIN2_GAMED_PPROF_ADDR="+addr,
+		"METIN2_GAMED_LEGACY_ADDR=127.0.0.1:0", "METIN2_GAMED_TRACE_EXPORT_ENDPOINT="+collector.URL+"/v1/traces", "METIN2_GAMED_TRACE_EXPORT_INTERVAL=1s")
+	var output strings.Builder
+	cmd.Stdout, cmd.Stderr = &output, &output
+	if err := cmd.Start(); err != nil {
+		t.Fatal(err)
+	}
+	defer func() {
+		if cmd.ProcessState == nil {
+			_ = cmd.Process.Kill()
+			_ = cmd.Wait()
+		}
+	}()
+	client := &http.Client{Timeout: 200 * time.Millisecond}
+	for {
+		resp, e := client.Get("http://" + addr + "/local/build-info?token=hidden")
+		if e == nil {
+			io.Copy(io.Discard, resp.Body)
+			resp.Body.Close()
+			break
+		}
+		if ctx.Err() != nil {
+			t.Fatalf("startup: %v", e)
+		}
+		time.Sleep(20 * time.Millisecond)
+	}
+	select {
+	case body := <-posts:
+		if !strings.Contains(body, `"service.name":"gamed"`) || !strings.Contains(body, `"http.target":"/local/build-info"`) || strings.Contains(body, "hidden") {
+			t.Fatalf("bad export: %s", body)
+		}
+	case <-ctx.Done():
+		t.Fatal("no export from running gamed")
+	}
+	if err := cmd.Process.Signal(syscall.SIGTERM); err != nil {
+		t.Fatal(err)
+	}
+	if err := cmd.Wait(); err != nil {
+		t.Fatalf("shutdown: %v %s", err, output.String())
+	}
+}
+
+func TestGamedPeriodicTraceIgnoresAuthdAndEmptyRing(t *testing.T) {
+	posts := make(chan struct{}, 10)
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		posts <- struct{}{}
+		w.WriteHeader(http.StatusNoContent)
+	}))
+	defer server.Close()
+	auth := observability.MountedOpsTrace(ops.NewPprofMux("authd"))
+	auth.SetExporter(&observability.LoopbackTraceExporter{Endpoint: server.URL + "/v1/traces"})
+	auth.FinishSpan(testGamedSpan(auth), http.StatusOK)
+	stopAuth := startGamedPeriodicTrace(context.Background(), auth, 20*time.Millisecond)
+	game := observability.MountedOpsTrace(ops.NewPprofMux("gamed"))
+	game.SetExporter(&observability.LoopbackTraceExporter{Endpoint: server.URL + "/v1/traces"})
+	stopGame := startGamedPeriodicTrace(context.Background(), game, 20*time.Millisecond)
+	time.Sleep(100 * time.Millisecond)
+	stopAuth()
+	stopGame()
+	select {
+	case <-posts:
+		t.Fatal("authd timer or empty ring dialed")
+	default:
+	}
+}
+
+func TestGamedPeriodicTraceStopsDuringSlowExport(t *testing.T) {
+	entered := make(chan struct{}, 1)
+	release := make(chan struct{})
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		entered <- struct{}{}
+		<-release
+		w.WriteHeader(http.StatusNoContent)
+	}))
+	defer server.Close()
+	defer close(release)
+	t.Setenv("METIN2_GAMED_TRACE_EXPORT_ENDPOINT", server.URL+"/v1/traces")
+	mux := ops.NewPprofMux("gamed")
+	if err := applyStartupTraceExporter(mux); err != nil {
+		t.Fatal(err)
+	}
+	trace := observability.MountedOpsTrace(mux)
+	trace.FinishSpan(testGamedSpan(trace), http.StatusOK)
+	ctx, cancel := context.WithCancel(context.Background())
+	stop := startGamedPeriodicTrace(ctx, trace, 20*time.Millisecond)
+	select {
+	case <-entered:
+	case <-time.After(time.Second):
+		t.Fatal("no export")
+	}
+	cancel()
+	done := make(chan struct{})
+	go func() {
+		var wg sync.WaitGroup
+		for i := 0; i < 10; i++ {
+			wg.Add(1)
+			go func() { defer wg.Done(); stop() }()
+		}
+		wg.Wait()
+		close(done)
+	}()
+	select {
+	case <-done:
+	case <-time.After(2 * time.Second):
+		t.Fatal("shutdown stuck during export")
+	}
+}
+
+func TestGamedPeriodicTraceRealStartupRefusesInterval(t *testing.T) {
+	if os.Getenv("GAMED_PERIODIC_CHILD") == "1" {
+		main()
+		return
+	}
+	cmd := exec.Command(os.Args[0], "-test.run=^TestGamedPeriodicTraceRealStartupRefusesInterval$")
+	for _, env := range os.Environ() {
+		if !strings.HasPrefix(env, "METIN2_") && !strings.HasPrefix(env, "GAMED_PERIODIC_CHILD=") {
+			cmd.Env = append(cmd.Env, env)
+		}
+	}
+	cmd.Env = append(cmd.Env, "GAMED_PERIODIC_CHILD=1", "METIN2_GAMED_TRACE_EXPORT_INTERVAL=secret-invalid")
+	output, err := cmd.CombinedOutput()
+	if err == nil || !strings.Contains(string(output), "periodic trace interval refused") || strings.Contains(string(output), "secret-invalid") {
+		t.Fatalf("unsafe startup refusal: %v %s", err, output)
+	}
+}
+
+func TestGamedPeriodicTraceConfiguration(t *testing.T) {
+	for _, raw := range []string{"bad-secret", "0", "-1s", "1ns", "999ms", "25h"} {
+		t.Setenv("METIN2_GAMED_TRACE_EXPORT_INTERVAL", raw)
+		_, err := gamedTraceExportInterval()
+		if err == nil || strings.Contains(err.Error(), raw) {
+			t.Fatalf("unsafe interval refusal for %q: %v", raw, err)
+		}
+	}
+	for _, raw := range []string{"", "   ", "1s", "24h"} {
+		t.Setenv("METIN2_GAMED_TRACE_EXPORT_INTERVAL", raw)
+		if _, err := gamedTraceExportInterval(); err != nil {
+			t.Fatalf("%q: %v", raw, err)
+		}
+	}
+}
+
+func TestGamedPeriodicTraceMountedRedactionAndDefaults(t *testing.T) {
+	posts := make(chan string, 8)
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		body, _ := io.ReadAll(r.Body)
+		posts <- r.Method + " " + r.URL.RequestURI() + " " + r.Header.Get("Authorization") + " " + string(body)
+		w.WriteHeader(http.StatusNoContent)
+	}))
+	defer server.Close()
+	mux := ops.NewPprofMux("gamed")
+	trace := observability.MountedOpsTrace(mux)
+	handler := observability.WrapOpsAccessLog(nil, mux)
+	req := httptest.NewRequest("POST", "/local/build-info?token=query-secret", strings.NewReader("body-secret"))
+	req.Header.Set("Authorization", "header-secret")
+	req.RemoteAddr = "127.0.0.1:42"
+	handler.ServeHTTP(httptest.NewRecorder(), req)
+
+	// No interval, even with endpoint: no worker; no endpoint, even with interval: no dial.
+	t.Setenv("METIN2_GAMED_TRACE_EXPORT_ENDPOINT", server.URL+"/v1/traces")
+	if err := applyStartupTraceExporter(mux); err != nil {
+		t.Fatal(err)
+	}
+	stop := startGamedPeriodicTrace(context.Background(), trace, 0)
+	stop()
+	select {
+	case p := <-posts:
+		t.Fatalf("default dial: %s", p)
+	case <-time.After(100 * time.Millisecond):
+	}
+	missing := ops.NewPprofMux("gamed")
+	missingTrace := observability.MountedOpsTrace(missing)
+	stop = startGamedPeriodicTrace(context.Background(), missingTrace, 20*time.Millisecond)
+	time.Sleep(80 * time.Millisecond)
+	stop()
+	select {
+	case p := <-posts:
+		t.Fatalf("missing endpoint dial: %s", p)
+	default:
+	}
+
+	ctx, cancel := context.WithCancel(context.Background())
+	stop = startGamedPeriodicTrace(ctx, trace, 20*time.Millisecond)
+	select {
+	case p := <-posts:
+		if !strings.HasPrefix(p, "POST /v1/traces  [") || !strings.Contains(p, `"service.name":"gamed"`) || !strings.Contains(p, `"http.target":"/local/build-info"`) {
+			t.Fatalf("bad export: %s", p)
+		}
+		for _, secret := range []string{"query-secret", "body-secret", "header-secret", "Authorization", "?"} {
+			if strings.Contains(p, secret) {
+				t.Fatalf("leak %q: %s", secret, p)
+			}
+		}
+	case <-time.After(2 * time.Second):
+		t.Fatal("no periodic export")
+	}
+	cancel()
+	stop()
+}
+
+func TestGamedPeriodicTraceFailureAndConcurrentShutdown(t *testing.T) {
+	entered := make(chan struct{}, 10)
+	release := make(chan struct{})
+	var mu sync.Mutex
+	active, maxActive, calls := 0, 0, 0
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		mu.Lock()
+		active++
+		calls++
+		if active > maxActive {
+			maxActive = active
+		}
+		mu.Unlock()
+		entered <- struct{}{}
+		select {
+		case <-release:
+		case <-r.Context().Done():
+		}
+		mu.Lock()
+		active--
+		mu.Unlock()
+		w.WriteHeader(http.StatusInternalServerError)
+	}))
+	defer server.Close()
+	t.Setenv("METIN2_GAMED_TRACE_EXPORT_ENDPOINT", server.URL+"/v1/traces")
+	mux := ops.NewPprofMux("gamed")
+	if err := applyStartupTraceExporter(mux); err != nil {
+		t.Fatal(err)
+	}
+	trace := observability.MountedOpsTrace(mux)
+	trace.FinishSpan(testGamedSpan(trace), http.StatusOK)
+	ctx, cancel := context.WithCancel(context.Background())
+	stop := startGamedPeriodicTrace(ctx, trace, 30*time.Millisecond)
+	select {
+	case <-entered:
+	case <-time.After(time.Second):
+		t.Fatal("no first export")
+	}
+	time.Sleep(90 * time.Millisecond)
+	mu.Lock()
+	c := calls
+	m := maxActive
+	mu.Unlock()
+	if c != 1 || m != 1 {
+		t.Fatalf("overlap/retry storm: calls=%d active=%d", c, m)
+	}
+	close(release)
+	select {
+	case <-entered:
+	case <-time.After(time.Second):
+		t.Fatal("no periodic retry after failure")
+	}
+	cancel()
+	var wg sync.WaitGroup
+	for i := 0; i < 10; i++ {
+		wg.Add(1)
+		go func() { defer wg.Done(); stop() }()
+	}
+	wg.Wait()
+	mu.Lock()
+	c = calls
+	m = maxActive
+	mu.Unlock()
+	time.Sleep(100 * time.Millisecond)
+	mu.Lock()
+	defer mu.Unlock()
+	if calls != c || m != 1 || maxActive != 1 {
+		t.Fatalf("shutdown/overlap: calls=%d->%d max=%d", c, calls, maxActive)
+	}
+}
+
+func testGamedSpan(trace *observability.OpsTrace) context.Context {
+	ctx, _ := trace.StartSpan(context.Background(), "ops.local.request", map[string]string{"http.method": "GET", "http.target": "/local/build-info"})
+	return ctx
 }
 
 func TestGamedTraceStartupUnset(t *testing.T) {

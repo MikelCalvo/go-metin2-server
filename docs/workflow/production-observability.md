@@ -212,9 +212,15 @@ Rules:
    fragment; the path is empty, `/`, or `/v1/traces`, and any explicit port is
    numeric in 1–65535. Invalid values or a missing matching mount refuse startup
    with a constant error, without echoing the endpoint. Selection, recording,
-   and reading the trace do not call `Export` or dial; only an explicit
-   programmatic `Export` sends the stored spans. No automatic export timer,
-   remote OTLP, SIEM, remote admin, or authentication gameplay change is added.
+   and reading the trace do not themselves dial. Gamed optionally sets
+   `METIN2_GAMED_TRACE_EXPORT_INTERVAL` to a Go duration from `1s` to `24h`;
+   blank disables the timer and invalid values refuse startup without echoing
+   them. With both interval and endpoint set, one worker waits a full interval
+   before each `Export`, including after failure; no catch-up retries occur.
+   Shutdown stops and joins the worker, waiting at most for the existing 250ms
+   HTTP request timeout. Each export repeats the current ring (it is not drained),
+   and an empty ring sends nothing. Authd has no timer. Remote OTLP, SIEM,
+   remote admin, and gameplay changes remain out of scope.
 6. The authd and gamed ops muxes each register a separate in-memory handler
    at `/local/trace`, tagged with their own service name. `serveOps` wraps
    each mux with `WrapOpsAccessLog`, which records one clean `/local/<name>`
