@@ -12,6 +12,7 @@ import (
 	"unicode/utf8"
 
 	"github.com/MikelCalvo/go-metin2-server/internal/accountstore"
+	"github.com/MikelCalvo/go-metin2-server/internal/cubestore"
 	"github.com/MikelCalvo/go-metin2-server/internal/itemstore"
 	"github.com/MikelCalvo/go-metin2-server/internal/loginticket"
 	"github.com/MikelCalvo/go-metin2-server/internal/queststate"
@@ -24,10 +25,8 @@ const maxExportQuarantineBytes = 1 << 20
 
 var errInvalidExportQuarantineInput = errors.New("invalid export quarantine input")
 
-// exportQuarantineKinds is the closed CLI kind set for quarantine-export /
-// import-export / import-export-status / export-tree-status. cube-recipe-state
-// stays a cubestore primitive beside FileStore in this slice: adding an 11th
-// kind here would also recut HTTP drill proofs and factory catalog pins.
+// exportQuarantineKinds is the shared ten-kind set for import, tree and drill
+// workflows. Quarantine-only kinds must not be added to this array.
 var exportQuarantineKinds = []string{
 	"account-character-roster",
 	"character-item-state",
@@ -62,7 +61,7 @@ func runQuarantineExport(args []string, stdin io.Reader, stdout io.Writer, stder
 		printQuarantineExportUsage(stderr)
 		return exitUsage
 	}
-	if !isSupportedExportQuarantineKind(kind) {
+	if !isSupportedQuarantineOnlyKind(kind) {
 		fmt.Fprintf(stderr, "unsupported quarantine-export kind %q\n", kind)
 		printQuarantineExportUsage(stderr)
 		return exitUsage
@@ -98,6 +97,10 @@ func isSupportedExportQuarantineKind(kind string) bool {
 		}
 	}
 	return false
+}
+
+func isSupportedQuarantineOnlyKind(kind string) bool {
+	return kind == "cube-recipe-state" || isSupportedExportQuarantineKind(kind)
 }
 
 func openExportQuarantineReader(path string, stdin io.Reader) (io.Reader, func(), error) {
@@ -166,6 +169,16 @@ func decodeStrictJSON(raw []byte, dest any) error {
 
 func quarantineExportJSON(kind string, raw []byte) (any, error) {
 	switch kind {
+	case "cube-recipe-state":
+		var export cubestore.CubeRecipeStateExport
+		if err := decodeStrictJSON(raw, &export); err != nil {
+			return nil, fmt.Errorf("%w: malformed cube recipe JSON", errInvalidExportQuarantineInput)
+		}
+		canonical, summary, err := cubestore.QuarantineCubeRecipeStateExport(export)
+		if err != nil || !cubeRecipePositionsContiguous(canonical) {
+			return nil, fmt.Errorf("%w: invalid cube recipe export", errInvalidExportQuarantineInput)
+		}
+		return cubestore.CubeRecipeStateQuarantineResult{Summary: summary, Export: canonical}, nil
 	case "account-character-roster":
 		var export accountstore.AccountCharacterRosterExport
 		if err := decodeStrictJSON(raw, &export); err != nil {
@@ -271,6 +284,42 @@ func quarantineExportJSON(kind string, raw []byte) (any, error) {
 	}
 }
 
+// Canonical order allows checking for holes in authored list positions.
+func cubeRecipePositionsContiguous(export cubestore.CubeRecipeStateExport) bool {
+	recipes := make(map[uint32]int)
+	for _, row := range export.Recipes {
+		if row.Position != recipes[row.NPCVnum] {
+			return false
+		}
+		recipes[row.NPCVnum]++
+	}
+	type recipeKey struct {
+		npc    uint32
+		recipe int
+	}
+	materials := make(map[recipeKey]int)
+	for _, row := range export.Materials {
+		key := recipeKey{row.NPCVnum, row.RecipePosition}
+		if row.MaterialPosition != materials[key] {
+			return false
+		}
+		materials[key]++
+	}
+	type optionKey struct {
+		npc            uint32
+		recipe, option int
+	}
+	options := make(map[optionKey]int)
+	for _, row := range export.MaterialOptions {
+		key := optionKey{row.NPCVnum, row.RecipePosition, row.OptionIndex}
+		if row.MaterialPosition != options[key] {
+			return false
+		}
+		options[key]++
+	}
+	return true
+}
+
 func printQuarantineExportUsage(w io.Writer) {
 	fmt.Fprintln(w, "quarantine-export usage:")
 	fmt.Fprintln(w, "  metin2-migrate quarantine-export --kind <kind> --export <path|->")
@@ -278,4 +327,5 @@ func printQuarantineExportUsage(w io.Writer) {
 	for _, kind := range exportQuarantineKinds {
 		fmt.Fprintf(w, "  %s\n", kind)
 	}
+	fmt.Fprintln(w, "  cube-recipe-state")
 }

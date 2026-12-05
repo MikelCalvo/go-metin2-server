@@ -43,11 +43,11 @@ and `/cube r_info` `cube r_list 20022 1 27001,1` after a fresh CubeMaster
 
 ## SQL catalog companion (`0031_cube_recipe_state`)
 
-Authored cube recipes now have a first schema-only SQL catalog companion
-beside already-owned `cubestore.FileStore`. FileStore remains the live
-rematerialize / backup path. This companion does **not** invent extra
-`/local/cube-recipe*` backup endpoints, CLI quarantine/import kinds, a stock
-production driver, remote admin, or secrets in git.
+The initial SQL catalog companion was schema-only beside the already-owned
+`cubestore.FileStore`. FileStore remains the default live rematerialize / backup
+path. That companion did not introduce extra `/local/cube-recipe*` backup
+endpoints, CLI kinds, a stock production driver, remote admin, or secrets in git.
+The later quarantine-only CLI contract is described below.
 
 Contract:
 
@@ -91,6 +91,17 @@ backup route, stock production driver, or remote administration is added.
 
 Proof: `go test ./internal/cubestore -count=1` and
 `go test -tags=sqlite_harness ./internal/cubestore -count=1`.
+
+## Offline quarantine CLI contract
+
+`quarantine-export --kind cube-recipe-state --export <path|->` accepts the
+0031 migration-shaped JSON, strictly decodes and quarantines it with cubestore,
+and emits the canonical `summary`/`export` JSON. Input is bounded, UTF-8,
+and a file must be regular and not a symlink. Missing collections, malformed
+rows, sparse option indexes or material positions and invalid OR groups fail
+closed. This is offline only: no SQL execution, driver, daemon mutation or
+automatic migration. The shared ten-kind import, status, tree and drill sets
+remain unchanged; cube recipes are a quarantine-only CLI kind.
 
 ## Verification
 
