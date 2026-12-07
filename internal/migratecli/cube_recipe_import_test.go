@@ -112,6 +112,19 @@ func TestCubeImportEmptyMetadata(t *testing.T) {
 	if err := json.Unmarshal(out.Bytes(), &result); err != nil || result.MigrationVersion != 31 || result.NPCCount != 0 || result.Replaced {
 		t.Fatalf("bad result %s err=%v", out.String(), err)
 	}
+	// Inspect exactly the retained CLI output, not a hand-crafted result.
+	path := filepath.Join(t.TempDir(), "import-result.json")
+	if err := os.WriteFile(path, out.Bytes(), 0600); err != nil {
+		t.Fatal(err)
+	}
+	var statusOut, statusErr bytes.Buffer
+	if code := Run([]string{"import-export-status", "--kind", "cube-recipe-state", "--import-result", path}, nil, &statusOut, &statusErr); code != exitOK || statusErr.Len() != 0 {
+		t.Fatalf("status code=%d out=%q stderr=%q", code, statusOut.String(), statusErr.String())
+	}
+	var status importExportStatus
+	if err := json.Unmarshal(statusOut.Bytes(), &status); err != nil || !status.Present || status.ImportResultSHA256 != sha256Hex(out.Bytes()) {
+		t.Fatalf("invalid retained status: %s err=%v", statusOut.String(), err)
+	}
 	for _, forbidden := range []string{"secret-dsn", "recipes", "materials", "INSERT", "replaced"} {
 		if strings.Contains(out.String(), forbidden) {
 			t.Fatalf("output includes %q: %s", forbidden, out.String())

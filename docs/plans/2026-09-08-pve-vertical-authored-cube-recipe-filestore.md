@@ -100,8 +100,8 @@ and emits the canonical `summary`/`export` JSON. Input is bounded, UTF-8,
 and a file must be regular and not a symlink. Missing collections, malformed
 rows, sparse option indexes or material positions and invalid OR groups fail
 closed. This is offline only: no SQL execution, driver, daemon mutation or
-automatic migration. The shared ten-kind import, status, tree and drill sets
-remain unchanged except for the explicit offline import described below.
+automatic migration. The shared ten-kind tree and drill sets remain unchanged;
+the cube import and its offline status are standalone exceptions described below.
 
 ## Offline cube import contract
 
@@ -110,8 +110,15 @@ exports with the same bounded input and contiguous-position quarantine rules.
 It requires SQL import confirmation and a linked driver, then performs only
 the existing transactional insert-only import against an applied 0031 ledger.
 Scoped replace is rejected. Success emits metadata only; failures must not
-expose recipe data, SQL or DSNs. Import-result status, tree and drill sets stay
-closed; no daemon wiring, production driver or automatic import is added.
+expose recipe data, SQL or DSNs. No daemon wiring, production driver or
+automatic import is added.
+
+`import-export-status --kind cube-recipe-state --import-result <path>` inspects
+the retained insert-only 0031 metadata offline, with a SHA-256 of the original
+bytes. It rejects malformed, incompatible or scoped-replace results. NPC scope
+can include IDs without inserted rows; row count cannot exceed scope size.
+Missing files retain the normal absent status. Tree completeness, scoped-replace
+status and drill integration remain separate follow-ons.
 
 ## Verification
 

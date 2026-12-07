@@ -12,6 +12,7 @@ import (
 	"unicode/utf8"
 
 	"github.com/MikelCalvo/go-metin2-server/internal/accountstore"
+	"github.com/MikelCalvo/go-metin2-server/internal/cubestore"
 	"github.com/MikelCalvo/go-metin2-server/internal/itemstore"
 	"github.com/MikelCalvo/go-metin2-server/internal/loginticket"
 	"github.com/MikelCalvo/go-metin2-server/internal/queststate"
@@ -57,7 +58,7 @@ func runImportExportStatus(args []string, stdout io.Writer, stderr io.Writer) in
 		printImportExportStatusUsage(stderr)
 		return exitUsage
 	}
-	if !isSupportedExportQuarantineKind(kind) {
+	if kind != "cube-recipe-state" && !isSupportedExportQuarantineKind(kind) {
 		fmt.Fprintf(stderr, "unsupported import-export-status kind %q\n", kind)
 		printImportExportStatusUsage(stderr)
 		return exitUsage
@@ -134,6 +135,8 @@ func decodeImportExportStatusResult(kind string, raw []byte) (any, error) {
 	}
 
 	switch kind {
+	case "cube-recipe-state":
+		return decodeCubeRecipeImportStatus(raw)
 	case "account-character-roster":
 		var result accountstore.AccountCharacterRosterImportResult
 		if err := decodeStrictImportExportStatusJSON(raw, &result); err != nil {
@@ -197,6 +200,82 @@ func decodeImportExportStatusResult(kind string, raw []byte) (any, error) {
 	default:
 		return nil, fmt.Errorf("%w: unsupported kind %q", ErrImportExportStatus, kind)
 	}
+}
+
+// The insert-only result contains row counts and a scope set. Scope may also
+// include NPCs with no inserted parent row, so its size is an upper bound.
+func decodeCubeRecipeImportStatus(raw []byte) (any, error) {
+	invalid := func() (any, error) {
+		return nil, fmt.Errorf("%w: invalid cube recipe import-result", ErrImportExportStatus)
+	}
+	decoder := json.NewDecoder(bytes.NewReader(raw))
+	token, err := decoder.Token()
+	if err != nil || token != json.Delim('{') {
+		return invalid()
+	}
+	fields := map[string]json.RawMessage{}
+	for decoder.More() {
+		token, err := decoder.Token()
+		if err != nil {
+			return invalid()
+		}
+		key, ok := token.(string)
+		if !ok {
+			return invalid()
+		}
+		switch key {
+		case "migration_version", "migration_name", "npc_count", "recipe_count", "material_count", "material_option_count", "npc_vnums", "replaced":
+		default:
+			return invalid()
+		}
+		if _, exists := fields[key]; exists {
+			return invalid()
+		}
+		var value json.RawMessage
+		if err := decoder.Decode(&value); err != nil {
+			return invalid()
+		}
+		fields[key] = value
+	}
+	if token, err = decoder.Token(); err != nil || token != json.Delim('}') {
+		return invalid()
+	}
+	if err := decoder.Decode(&struct{}{}); !errors.Is(err, io.EOF) {
+		return invalid()
+	}
+	for _, key := range []string{"migration_version", "migration_name", "npc_count", "recipe_count", "material_count", "material_option_count", "npc_vnums"} {
+		value, ok := fields[key]
+		if !ok || bytes.Equal(bytes.TrimSpace(value), []byte("null")) {
+			return invalid()
+		}
+	}
+	if value, ok := fields["replaced"]; ok && bytes.Equal(bytes.TrimSpace(value), []byte("null")) {
+		return invalid()
+	}
+	var result cubestore.CubeRecipeStateImportResult
+	if err := decodeStrictImportExportStatusJSON(raw, &result); err != nil {
+		return invalid()
+	}
+	if result.MigrationVersion != cubestore.CubeRecipeStateMigrationVersion || result.MigrationName != cubestore.CubeRecipeStateMigrationName || result.Replaced {
+		return invalid()
+	}
+	if result.NPCCount < 0 || result.RecipeCount < 0 || result.MaterialCount < 0 || result.MaterialOptionCount < 0 || result.NPCCount > len(result.NPCVnums) {
+		return invalid()
+	}
+	if (result.NPCCount == 0 && result.RecipeCount != 0) || (result.RecipeCount == 0 && (result.MaterialCount != 0 || result.MaterialOptionCount != 0)) {
+		return invalid()
+	}
+	seen := make(map[uint32]struct{}, len(result.NPCVnums))
+	for _, vnum := range result.NPCVnums {
+		if vnum == 0 {
+			return invalid()
+		}
+		if _, ok := seen[vnum]; ok {
+			return invalid()
+		}
+		seen[vnum] = struct{}{}
+	}
+	return result, nil
 }
 
 func decodeStrictImportExportStatusJSON(raw []byte, dest any) error {
@@ -448,4 +527,5 @@ func printImportExportStatusUsage(w io.Writer) {
 	for _, kind := range exportQuarantineKinds {
 		fmt.Fprintf(w, "  %s\n", kind)
 	}
+	fmt.Fprintln(w, "  cube-recipe-state (insert-only)")
 }

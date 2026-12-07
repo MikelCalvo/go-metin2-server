@@ -52,18 +52,3 @@ func TestRunImportExportCubeRecipeStateRequiresConfirmation(t *testing.T) {
 		t.Fatalf("stderr = %q, want confirmation requirement", stderr.String())
 	}
 }
-
-func TestRunImportExportStatusRejectsCubeRecipeStateKind(t *testing.T) {
-	var stdout bytes.Buffer
-	var stderr bytes.Buffer
-	code := Run([]string{"import-export-status", "--kind", "cube-recipe-state", "--import-result", "/tmp/missing-cube-recipe-state.json"}, strings.NewReader(""), &stdout, &stderr)
-	if code != exitUsage {
-		t.Fatalf("expected usage exit %d, got %d stderr=%q", exitUsage, code, stderr.String())
-	}
-	if stdout.Len() != 0 {
-		t.Fatalf("expected no stdout on usage error, got %q", stdout.String())
-	}
-	if !strings.Contains(stderr.String(), `unsupported import-export-status kind "cube-recipe-state"`) {
-		t.Fatalf("stderr = %q, want unsupported cube-recipe-state kind", stderr.String())
-	}
-}
