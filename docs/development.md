@@ -137,6 +137,8 @@ The ops listener also carries loopback-only recovery/debug endpoints under `/loc
 
 `gamed` defaults to whole-map bootstrap visibility: connected players and static actors share visibility when they are in the same effective `MapIndex` on the local bootstrap channel.
 
+`METIN2_GAMED_SHOUT_COOLDOWN` is an optional strictly positive Go duration for a per-live-session shout cooldown (for example `2s`, not a recommended cadence). Empty/unset disables it; invalid, zero or negative values reject gamed startup. Reconnection clears the window; see `spec/protocol/shout-chat-bootstrap.md`.
+
 The runtime can opt into the radius AOI policy with environment overrides:
 
 - `METIN2_VISIBILITY_MODE` / `METIN2_GAMED_VISIBILITY_MODE`

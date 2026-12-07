@@ -10,6 +10,7 @@ import (
 	"sort"
 	"strconv"
 	"strings"
+	"time"
 )
 
 type Service struct {
@@ -20,6 +21,7 @@ type Service struct {
 	VisibilityMode        string
 	VisibilityRadius      int32
 	VisibilitySectorSize  int32
+	ShoutCooldown         string
 	LoginTicketStoreDir   string
 	AccountStoreDir       string
 	StaticActorStorePath  string
@@ -382,6 +384,7 @@ func LoadService(name string, defaultPprofAddr string, defaultLegacyAddr string,
 		VisibilityMode:        loadVisibilityModeOverride(upperName, "whole_map"),
 		VisibilityRadius:      loadInt32Override(upperName, "VISIBILITY_RADIUS", 0),
 		VisibilitySectorSize:  loadInt32Override(upperName, "VISIBILITY_SECTOR_SIZE", 0),
+		ShoutCooldown:         os.Getenv("METIN2_GAMED_SHOUT_COOLDOWN"),
 		LoginTicketStoreDir:   loadPathOverride(upperName, "LOGIN_TICKET_STORE_DIR", defaultLoginTicketStoreDir()),
 		AccountStoreDir:       loadPathOverride(upperName, "ACCOUNT_STORE_DIR", defaultAccountStoreDir()),
 		StaticActorStorePath:  loadPathOverride(upperName, "STATIC_ACTOR_STORE_PATH", defaultStaticActorStorePath()),
@@ -394,6 +397,19 @@ func LoadService(name string, defaultPprofAddr string, defaultLegacyAddr string,
 		DatabaseDriver:        loadPathOverride(upperName, "DB_DRIVER", ""),
 		DatabaseDSN:           loadPathOverride(upperName, "DB_DSN", ""),
 	}
+}
+
+// ShoutCooldown returns zero when no cooldown was configured.
+func ShoutCooldown(cfg Service) (time.Duration, error) {
+	raw := strings.TrimSpace(cfg.ShoutCooldown)
+	if raw == "" {
+		return 0, nil
+	}
+	d, err := time.ParseDuration(raw)
+	if err != nil || d <= 0 {
+		return 0, fmt.Errorf("invalid METIN2_GAMED_SHOUT_COOLDOWN %q: expected a positive Go duration", cfg.ShoutCooldown)
+	}
+	return d, nil
 }
 
 func defaultLoginTicketStoreDir() string {

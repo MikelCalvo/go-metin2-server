@@ -31,6 +31,19 @@ The current bootstrap runtime behavior is:
 6. if player A is still connected and still belongs to the same empire but has already reached the currently owned retaliation-driven `0`-HP floor, queued shout delivery is skipped instead while player B still keeps the normal self echo
 7. peers in other empires do not receive that delivery
 
+## Optional per-session cooldown
+
+`METIN2_GAMED_SHOUT_COOLDOWN` is an optional project-owned Go duration
+(e.g. `2s`, illustrative only). Unset or empty disables the cooldown; a
+nonempty value must parse as a strictly positive duration or gamed startup
+fails. There is no default cadence. A session's first valid shout is allowed;
+thereafter, until the configured duration has elapsed from the last allowed
+shout, a shout produces neither sender echo nor peer frames. At the exact
+boundary it is allowed. Suppressed or invalid messages do not extend the
+window. Each live session has its own in-memory window; disconnect/reconnect
+starts fresh. Other chat kinds and the empire delivery scope are unchanged.
+This is not a global rate limit, moderation, ban, or persistence policy.
+
 ## Bootstrap simplification
 
 This slice now uses empire as its first real shout scope boundary.
@@ -51,5 +64,5 @@ This slice freezes:
 It does not yet freeze:
 - real shout range rules beyond the current empire boundary
 - channel or map scoping
-- shout cooldowns or anti-spam rules
+- broader anti-spam rules beyond the optional cooldown above
 - operator/notice distinctions

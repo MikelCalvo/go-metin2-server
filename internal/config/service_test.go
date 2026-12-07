@@ -9,6 +9,24 @@ import (
 	"testing"
 )
 
+func TestShoutCooldownConfig(t *testing.T) {
+	for _, tc := range []struct {
+		value string
+		valid bool
+	}{
+		{"", true}, {"2s", true}, {"1ns", true}, {"0", false}, {"-1s", false}, {"bad", false}, {"999999999999999999999h", false},
+	} {
+		t.Run(tc.value, func(t *testing.T) {
+			t.Setenv("METIN2_GAMED_SHOUT_COOLDOWN", tc.value)
+			cfg := LoadService("gamed", "127.0.0.1:6060", ":13000", "127.0.0.1")
+			_, err := ShoutCooldown(cfg)
+			if (err == nil) != tc.valid {
+				t.Fatalf("value %q: %v", tc.value, err)
+			}
+		})
+	}
+}
+
 func TestLoadServiceUsesDefaultsWhenEnvIsMissing(t *testing.T) {
 	t.Setenv("METIN2_PPROF_ADDR", "")
 	t.Setenv("METIN2_GAMED_PPROF_ADDR", "")
