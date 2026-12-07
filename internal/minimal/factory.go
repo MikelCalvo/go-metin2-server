@@ -6896,11 +6896,8 @@ func newGameRuntimeWithOptionalGroundSQL(cfg config.Service, store loginticket.S
 			if position.WindowType != itemproto.WindowInventory {
 				return gameflow.ItemUseResult{Accepted: false}
 			}
-			if position.Cell >= itemproto.InventoryMaxCell {
-				wearIndex := position.Cell - itemproto.InventoryMaxCell
-				if wearIndex != player.Unique1ItemUseWearIndex && wearIndex != player.Unique2ItemUseWearIndex {
-					return gameflow.ItemUseResult{Accepted: false}
-				}
+			if position.Cell >= itemproto.InventoryMaxCell && !player.IsOwnedWornItemUseCell(inventory.SlotIndex(position.Cell)) {
+				return gameflow.ItemUseResult{Accepted: false}
 			}
 			slot := inventory.SlotIndex(position.Cell)
 			if !player.IsOwnedWornItemUseCell(slot) {

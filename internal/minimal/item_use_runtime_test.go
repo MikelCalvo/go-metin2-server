@@ -3920,6 +3920,101 @@ func TestGameSessionFlowItemUseToItemPartialMergeSaveFailureRollsBackLiveMutatio
 	}
 }
 
+func TestGameSessionFlowWeaponItemUsePacketAndSlash(t *testing.T) {
+	for _, slash := range []bool{false, true} {
+		t.Run(map[bool]string{false: "packet-partial", true: "slash-last"}[slash], func(t *testing.T) {
+			ticketStore := loginticket.NewFileStore(t.TempDir())
+			accounts := accountstore.NewFileStore(t.TempDir())
+			owner := peerVisibilityCharacter("WeaponUse", 0x010305b0, 0x020405b0, 1100, 2100, 0, 101, 201)
+			owner.Points[bootstrapPlayerPointValueIndex] = 25
+			count := uint16(2)
+			if slash {
+				count = 1
+			}
+			owner.Equipment = []inventory.ItemInstance{
+				{ID: 251, Vnum: 27001, Count: count, Equipped: true, EquipSlot: inventory.EquipmentSlotWeapon},
+				{ID: 221, Vnum: 27001, Count: 2, Equipped: true, EquipSlot: inventory.EquipmentSlotUnique1},
+				{ID: 231, Vnum: 27001, Count: 2, Equipped: true, EquipSlot: inventory.EquipmentSlotUnique2},
+			}
+			owner.Inventory = []inventory.ItemInstance{{ID: 108, Vnum: 27001, Count: 4, Slot: 5}}
+			owner.Quickslots = []loginticket.Quickslot{{Position: 2, Type: quickslotproto.TypeItem, Slot: 5}, {Position: 3, Type: quickslotproto.TypeSkill, Slot: 5}}
+			login := "weapon-use"
+			issuePeerTicket(t, ticketStore, login, 0x505050b0, owner)
+			if err := accounts.Save(accountstore.Account{Login: login, Empire: owner.Empire, Characters: cloneCharacters([]loginticket.Character{owner})}); err != nil {
+				t.Fatal(err)
+			}
+			store := newItemTemplateStore(t, []itemcatalog.Template{{Vnum: 27001, Name: "Potion", Stackable: true, MaxCount: 200, UseEffect: &itemcatalog.UseEffect{PointType: bootstrapPlayerPointType, PointIndex: bootstrapPlayerPointValueIndex, PointDelta: 50, Message: "weapon consume"}}})
+			runtime, err := newGameRuntimeWithStoresAndTransferTriggersAndItemStore(config.Service{LegacyAddr: ":13000", PublicAddr: "127.0.0.1"}, ticketStore, accounts, nil, nil, store, nil)
+			if err != nil {
+				t.Fatal(err)
+			}
+			flow, _ := enterGameWithLoginTicket(t, runtime.SessionFactory(), login, 0x505050b0)
+			defer closeSessionFlow(t, flow)
+			request := itemproto.EncodeClientUse(itemproto.ClientUsePacket{Position: itemproto.InventoryPosition(94)})
+			if slash {
+				request = chatproto.EncodeClientChat(chatproto.ClientChatPacket{Type: chatproto.ChatTypeTalking, Message: "/use_item 94"})
+			}
+			out, err := flow.HandleClientFrame(decodeSingleFrame(t, request))
+			if err != nil {
+				t.Fatal(err)
+			}
+			wantFrames := 4
+			if slash {
+				wantFrames = 3
+			}
+			if len(out) != wantFrames {
+				t.Fatalf("got %d frames, want %d", len(out), wantFrames)
+			}
+			i := 0
+			if !slash {
+				echo, err := itemproto.DecodeUse(decodeSingleFrame(t, out[i]))
+				if err != nil || echo.Position != itemproto.InventoryPosition(94) || echo.CharacterVID != owner.VID || echo.VictimVID != owner.VID || echo.Vnum != 27001 {
+					t.Fatalf("echo: %+v %v", echo, err)
+				}
+				i++
+			}
+			point, err := worldproto.DecodePlayerPointChange(decodeSingleFrame(t, out[i]))
+			if err != nil || point.VID != owner.VID || point.Amount != 50 || point.Value != 75 {
+				t.Fatalf("point: %+v %v", point, err)
+			}
+			i++
+			if slash {
+				del, err := itemproto.DecodeDel(decodeSingleFrame(t, out[i]))
+				if err != nil || del.Position != itemproto.InventoryPosition(94) {
+					t.Fatalf("delete: %+v %v", del, err)
+				}
+			} else {
+				update, err := itemproto.DecodeUpdate(decodeSingleFrame(t, out[i]))
+				if err != nil || update.Position != itemproto.InventoryPosition(94) || update.Count != 1 {
+					t.Fatalf("update: %+v %v", update, err)
+				}
+			}
+			i++
+			info, err := chatproto.DecodeChatDelivery(decodeSingleFrame(t, out[i]))
+			if err != nil || info.Type != chatproto.ChatTypeInfo || info.Message != "weapon consume" {
+				t.Fatalf("info: %+v %v", info, err)
+			}
+			if queued := flushServerFrames(t, flow); len(queued) != 0 {
+				t.Fatalf("queued frames: %d", len(queued))
+			}
+			persisted, err := accounts.Load(login)
+			if err != nil {
+				t.Fatal(err)
+			}
+			wantEquipment := cloneCharacters([]loginticket.Character{owner})[0].Equipment
+			if slash {
+				wantEquipment = wantEquipment[1:]
+			} else {
+				wantEquipment[0].Count--
+			}
+			got := persisted.Characters[0]
+			if !reflect.DeepEqual(got.Equipment, wantEquipment) || !reflect.DeepEqual(got.Inventory, owner.Inventory) || !reflect.DeepEqual(got.Quickslots, owner.Quickslots) || got.Points[bootstrapPlayerPointValueIndex] != 75 {
+				t.Fatalf("unexpected persisted state: %+v", got)
+			}
+		})
+	}
+}
+
 func TestGameSessionFlowItemUseConsumesUnique2WornCellAndPreservesUnique1(t *testing.T) {
 	ticketStore := loginticket.NewFileStore(t.TempDir())
 	accounts := accountstore.NewFileStore(t.TempDir())
@@ -4111,7 +4206,7 @@ func TestGameSessionFlowSlashUseItemConsumesLastUnique2StackWithoutCarriedQuicks
 	}
 }
 
-func TestGameSessionFlowItemUseRejectsWeaponAndHeadWornCellsWithoutMutation(t *testing.T) {
+func TestGameSessionFlowItemUseRejectsUnsupportedWornCellsWithoutMutation(t *testing.T) {
 	ticketStore := loginticket.NewFileStore(t.TempDir())
 	accounts := accountstore.NewFileStore(t.TempDir())
 	owner := peerVisibilityCharacter("UseOtherWorn", 0x010305a9, 0x020405a9, 1100, 2100, 0, 101, 201)
@@ -4142,7 +4237,7 @@ func TestGameSessionFlowItemUseRejectsWeaponAndHeadWornCellsWithoutMutation(t *t
 	flow, _ := enterGameWithLoginTicket(t, runtime.SessionFactory(), "item-use-other-worn", 0x505050a9)
 	defer closeSessionFlow(t, flow)
 
-	for _, cell := range []uint16{90, 91, 94} {
+	for _, cell := range []uint16{90, 91, 100} {
 		out, err := flow.HandleClientFrame(decodeSingleFrame(t, itemproto.EncodeClientUse(itemproto.ClientUsePacket{Position: itemproto.InventoryPosition(cell)})))
 		if err != nil {
 			t.Fatalf("unexpected worn cell %d ITEM_USE packet error: %v", cell, err)

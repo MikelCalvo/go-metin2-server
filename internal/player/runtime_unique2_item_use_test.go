@@ -20,8 +20,8 @@ func TestUnique2ItemUseWireCellIsLegacyCombinedUnique2(t *testing.T) {
 	if !IsOwnedWornItemUseCell(Unique1ItemUseWireCell) || !IsOwnedWornItemUseCell(Unique2ItemUseWireCell) {
 		t.Fatal("expected unique1 and unique2 to be owned worn-cell ITEM_USE addresses")
 	}
-	if IsOwnedWornItemUseCell(inventory.CarriedInventorySlotCount + 4) {
-		t.Fatal("expected weapon wear cell to stay fail-closed")
+	if IsOwnedWornItemUseCell(inventory.CarriedInventorySlotCount + 1) {
+		t.Fatal("expected head wear cell to stay fail-closed")
 	}
 }
 

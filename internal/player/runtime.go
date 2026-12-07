@@ -1292,6 +1292,9 @@ const Unique1ItemUseWearIndex uint16 = 7
 // (`unique2`) in the legacy combined inventory/equipment namespace.
 const Unique2ItemUseWearIndex uint16 = 8
 
+// WeaponItemUseWearIndex is the weapon index in the combined namespace.
+const WeaponItemUseWearIndex uint16 = 4
+
 // Unique1ItemUseWireCell is the first owned worn-cell ITEM_USE address:
 // window INVENTORY, cell = 90 + Unique1ItemUseWearIndex.
 const Unique1ItemUseWireCell inventory.SlotIndex = inventory.CarriedInventorySlotCount + inventory.SlotIndex(Unique1ItemUseWearIndex)
@@ -1300,8 +1303,13 @@ const Unique1ItemUseWireCell inventory.SlotIndex = inventory.CarriedInventorySlo
 // window INVENTORY, cell = 90 + Unique2ItemUseWearIndex.
 const Unique2ItemUseWireCell inventory.SlotIndex = inventory.CarriedInventorySlotCount + inventory.SlotIndex(Unique2ItemUseWearIndex)
 
+// WeaponItemUseWireCell is the combined inventory weapon cell.
+const WeaponItemUseWireCell inventory.SlotIndex = inventory.CarriedInventorySlotCount + inventory.SlotIndex(WeaponItemUseWearIndex)
+
 func ownedWornItemUseEquipSlot(slot inventory.SlotIndex) (inventory.EquipmentSlot, bool) {
 	switch slot {
+	case WeaponItemUseWireCell:
+		return inventory.EquipmentSlotWeapon, true
 	case Unique1ItemUseWireCell:
 		return inventory.EquipmentSlotUnique1, true
 	case Unique2ItemUseWireCell:
@@ -1321,6 +1329,8 @@ func OwnedWornItemUseEquipSlot(slot inventory.SlotIndex) (inventory.EquipmentSlo
 // worn-cell ITEM_USE address. Unsupported wear cells stay fail-closed.
 func OwnedWornItemUseWearIndex(slot inventory.SlotIndex) (uint16, bool) {
 	switch slot {
+	case WeaponItemUseWireCell:
+		return WeaponItemUseWearIndex, true
 	case Unique1ItemUseWireCell:
 		return Unique1ItemUseWearIndex, true
 	case Unique2ItemUseWireCell:
@@ -1330,7 +1340,7 @@ func OwnedWornItemUseWearIndex(slot inventory.SlotIndex) (uint16, bool) {
 	}
 }
 
-// IsOwnedWornItemUseCell reports whether slot is unique1 or unique2.
+// IsOwnedWornItemUseCell reports whether slot is weapon, unique1 or unique2.
 func IsOwnedWornItemUseCell(slot inventory.SlotIndex) bool {
 	_, ok := ownedWornItemUseEquipSlot(slot)
 	return ok

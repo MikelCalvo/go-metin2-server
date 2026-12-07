@@ -150,7 +150,7 @@ func TestRuntimeUseItemRejectsOtherWornCellsWithoutMutation(t *testing.T) {
 	for _, slot := range []inventory.SlotIndex{
 		inventory.CarriedInventorySlotCount,
 		inventory.CarriedInventorySlotCount + 1,
-		inventory.CarriedInventorySlotCount + 4,
+		inventory.CarriedInventorySlotCount + 10,
 	} {
 		if result, ok := runtime.UseItem(slot, template); ok {
 			t.Fatalf("expected worn cell %d use to fail closed, got %+v", slot, result)
