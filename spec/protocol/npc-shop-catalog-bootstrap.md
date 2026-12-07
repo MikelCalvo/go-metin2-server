@@ -61,6 +61,7 @@ Catalog entry fields:
 - `item_vnum` — stable reference into the deterministic file-backed `internal/itemstore` template catalog
 - `price` — non-zero gold price for the entry; it must fit the current `GC::SHOP START` catalog-entry price carrier (`uint32`)
 - `count` — non-zero quantity previewed/sold by one future buy action; it must fit the current `GC::SHOP START` catalog-entry count carrier (`uint8`)
+- `stock` — optional positive `uint32` number of entry purchases, independent of `count`. Omission means unlimited; zero, null, negative and overflow are invalid. At most one entry may opt in, only in a flat catalog. SQL tip-0013 cannot represent this field and must reject it.
 
 ## Validation rules
 
@@ -116,7 +117,7 @@ With the structured merchant catalog wired, runtime behavior now stays narrow in
 - the same deterministic preview render remains available for QA/debug and lower-level resolution surfaces without opening the live merchant window
 - later `SHOP BUY` / `SHOP END` handling continues to reuse the same active merchant context and the same authored catalog identity
 - no peer-visible frames are emitted
-- no merchant stock depletion or persistent merchant stock state is created
+- optional finite stock follows the process-local transaction contract; no persistent stock state is created
 
 ## Current implemented scope
 
@@ -148,7 +149,7 @@ This slice does **not** yet freeze:
 - sell-back
 - inventory free-slot checks
 - gold balance checks or debit flows
-- merchant stock depletion or refresh
+- live merchant stock refresh
 - page switching or multi-tab shop windows
 - drag/drop shopping semantics
 - quest-scripted merchant branching
@@ -161,4 +162,4 @@ After this slice, the repository should be able to say:
 - the first structured merchant catalog shape is frozen in project-owned docs and already wired through the current runtime surfaces
 - merchant entries now refer to owned item templates by stable `vnum`
 - the preview string format remains deterministic for QA/debug even though live session handling now opens the merchant window instead of sending only chat preview text
-- the project still does not pretend that sell-back, stock semantics, or final merchant-window choreography already exist
+- finite stock is process-local and does not imply live merchant-window refresh or final choreography

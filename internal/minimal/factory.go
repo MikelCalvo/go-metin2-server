@@ -635,6 +635,8 @@ type gameRuntime struct {
 	liveCharactersByName    map[string]liveCharacterRegistration
 	interactionDefinitionMu sync.RWMutex
 	interactionDefinitions  map[string]interactionstore.Definition
+	merchantStockMu         sync.Mutex
+	merchantStock           map[merchantStockKey]uint32
 	questFlagGraphs         []contentbundle.QuestFlagGraph
 	weightedDropMu          sync.RWMutex
 	weightedDropEntries     map[string][]contentbundle.DropTableEntry
@@ -653,6 +655,11 @@ type gameRuntime struct {
 	chaseMarkerMu           sync.Mutex
 	chaseMarkers            []spawnGroupChaseTargetMarkerDelivery
 	now                     func() time.Time
+}
+
+type merchantStockKey struct {
+	ref  string
+	slot uint16
 }
 
 type spawnGroupChaseChangeSpeedDelivery struct {
@@ -6401,7 +6408,9 @@ func newGameRuntimeWithOptionalGroundSQL(cfg config.Service, store loginticket.S
 			selectedPlayer.SetLivePosition(updatedLive.MapIndex, x, y)
 			return selectedPlayer.LiveCharacter(), true
 		}
+		itemMutationPersisted := false
 		commitSelectedNonPointItemMutationFrames := func(selectedPlayer *player.Runtime, previousSelected loginticket.Character, frames [][]byte, stablePeerFrames [][]byte) ([][]byte, bool) {
+			itemMutationPersisted = false
 			if selectedPlayer == nil {
 				return nil, false
 			}
@@ -6438,6 +6447,7 @@ func newGameRuntimeWithOptionalGroundSQL(cfg config.Service, store loginticket.S
 			if ownsLiveSharedWorldSession() {
 				sharedWorld.UpdateCharacterWithVisibilityTransition(sharedWorldID, previousSelected, updatedSelected, stablePeerFrames)
 			}
+			itemMutationPersisted = true
 			return frames, true
 		}
 		commitSelectedPointBearingItemMutationFrames := func(selectedPlayer *player.Runtime, previousSelected loginticket.Character, frames [][]byte, stablePeerFrames [][]byte) ([][]byte, bool) {
@@ -6683,6 +6693,26 @@ func newGameRuntimeWithOptionalGroundSQL(cfg config.Service, store loginticket.S
 				}
 				return frames, true
 			}
+			var stockKey merchantStockKey
+			if entry.Stock != nil {
+				if !ownsLiveSharedWorldSession() {
+					return nil, false
+				}
+				runtime.merchantStockMu.Lock()
+				defer runtime.merchantStockMu.Unlock()
+				stockKey = merchantStockKey{ref: activeMerchantBuy.Definition.Ref, slot: catalogSlot}
+				if runtime.merchantStock == nil {
+					runtime.merchantStock = make(map[merchantStockKey]uint32)
+				}
+				remaining, exists := runtime.merchantStock[stockKey]
+				if !exists {
+					remaining = *entry.Stock
+					runtime.merchantStock[stockKey] = remaining
+				}
+				if remaining == 0 {
+					return nil, false
+				}
+			}
 			template, ok := runtime.itemTemplates[entry.ItemVnum]
 			if !ok {
 				return nil, false
@@ -6711,11 +6741,21 @@ func newGameRuntimeWithOptionalGroundSQL(cfg config.Service, store loginticket.S
 				return nil, false
 			}
 			if !ownsLiveSharedWorldSession() {
+				if entry.Stock != nil {
+					selectedPlayer.ApplyPersistedSnapshot(previousSelected)
+					return nil, false
+				}
 				return frames, true
 			}
 			frames, ok = commitSelectedNonPointItemMutationFrames(selectedPlayer, previousSelected, frames, nil)
 			if !ok {
 				return nil, false
+			}
+			if entry.Stock != nil {
+				if !itemMutationPersisted {
+					return nil, false
+				}
+				runtime.merchantStock[stockKey]--
 			}
 			frames = prependExchangeCloseFrame(frames)
 			return frames, true
@@ -15535,7 +15575,7 @@ func (r *gameRuntime) ResolveInteractionDefinition(kind string, ref string) (Int
 	if !ok {
 		return InteractionDefinition{}, false
 	}
-	return definition, true
+	return interactionstore.NormalizeDefinition(definition), true
 }
 
 func (r *gameRuntime) InteractionDefinitions() []InteractionDefinition {
@@ -15993,7 +16033,7 @@ func (r *gameRuntime) CreateInteractionDefinition(definition InteractionDefiniti
 		r.interactionDefinitions = make(map[string]interactionstore.Definition)
 	}
 	r.interactionDefinitions[key] = definition
-	return definition, nil
+	return interactionstore.NormalizeDefinition(definition), nil
 }
 
 func (r *gameRuntime) UpsertInteractionDefinition(definition InteractionDefinition) (InteractionDefinition, error) {
@@ -16017,7 +16057,7 @@ func (r *gameRuntime) UpsertInteractionDefinition(definition InteractionDefiniti
 		return InteractionDefinition{}, err
 	}
 	r.interactionDefinitions = next
-	return definition, nil
+	return interactionstore.NormalizeDefinition(definition), nil
 }
 
 func (r *gameRuntime) RemoveInteractionDefinition(kind string, ref string) (InteractionDefinition, error) {
@@ -16139,7 +16179,7 @@ func sortedInteractionDefinitions(definitions map[string]interactionstore.Defini
 	}
 	ordered := make([]InteractionDefinition, 0, len(definitions))
 	for _, definition := range definitions {
-		ordered = append(ordered, definition)
+		ordered = append(ordered, interactionstore.NormalizeDefinition(definition))
 	}
 	sort.Slice(ordered, func(i int, j int) bool {
 		if ordered[i].Kind == ordered[j].Kind {

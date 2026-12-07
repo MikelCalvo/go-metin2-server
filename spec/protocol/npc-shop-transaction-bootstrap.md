@@ -31,7 +31,13 @@ This slice does **not** yet apply to:
 - safebox / mall / storage
 - multi-tab transaction addressing or drag-drop basket semantics; a later narrow seam below now owns presentation-only `START_EX` for authored gold tabs
 - quest-scripted merchant branching
-- stock depletion, restock timers, or shared merchant state
+- restock timers, durable or cross-process merchant stock
+
+## Finite merchant stock contract
+
+One flat catalog entry may opt into finite `stock`. The runtime shares its process-local remaining entry-purchase count by definition identity and slot across sessions and actors. A successful BUY consumes one only after the selected-character write commits; all failures, including failed persistence, leave stock unchanged. Stale reclaimed sessions cannot buy finite stock. Omitted stock retains the existing unlimited path. Restart resets stock; no restock or cross-process coordination is claimed. Definition changes require a process restart to reset an already initialized stock count.
+
+The open shop snapshot remains the authored catalog, not a live stock display. No NPC `UPDATE_ITEM` is emitted: coherent refresh of all open viewers and newly opened snapshots is a follow-on. Exhaustion silently rejects without gold or inventory mutation; no sold-out wire semantics are inferred. Multi-tab transactions remain unsupported.
 
 ## Runtime prerequisites already satisfied
 
@@ -145,7 +151,7 @@ The first buy contract intentionally remains single-entry and immediate:
 - no basket
 - no multi-buy quantity chooser
 - no sell-side inventory input on `BUY` itself; sell-back is frozen separately below through `SELL` / `SELL2`
-- no shared merchant stock decrement
+- finite stock decrement follows the opt-in contract above; unlimited entries remain unchanged
 
 ## Success and failure semantics
 

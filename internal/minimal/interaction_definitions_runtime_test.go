@@ -5,6 +5,7 @@ import (
 	"reflect"
 	"testing"
 
+	"github.com/MikelCalvo/go-metin2-server/internal/accountstore"
 	"github.com/MikelCalvo/go-metin2-server/internal/config"
 	"github.com/MikelCalvo/go-metin2-server/internal/interactionstore"
 	"github.com/MikelCalvo/go-metin2-server/internal/loginticket"
@@ -200,6 +201,114 @@ func TestGameRuntimeAuthoredMultiTabShopPreviewPersistsAndOpensStartEx(t *testin
 	buyOut, err := flow.HandleClientFrame(decodeSingleFrame(t, shopproto.EncodeClientBuy(shopproto.ClientBuyPacket{CatalogSlot: 0})))
 	if err != nil || len(buyOut) != 0 {
 		t.Fatalf("expected multi-tab BUY to stay fail-closed until tab addressing is frozen: out=%d err=%v", len(buyOut), err)
+	}
+}
+
+func TestMerchantFiniteStockPacketBuy(t *testing.T) {
+	buyer := merchantBuyerCharacter("FiniteBuyer", 0x0104012e, 0x0205012e, 125, nil)
+	definition := defaultMerchantCatalogDefinition()
+	stock := uint32(1)
+	definition.Catalog[0].Stock = &stock
+	runtime, accounts, flow, actorID, login := setupMerchantBuySessionWithCatalogDefinition(t, "finite-buy", 0x2e2e2e2e, buyer, definition)
+	defer closeSessionFlow(t, flow)
+	resolved, ok := runtime.ResolveInteractionDefinition(definition.Kind, definition.Ref)
+	if !ok || resolved.Catalog[0].Stock == nil {
+		t.Fatal("finite stock definition not resolved")
+	}
+	*resolved.Catalog[0].Stock = 99
+	resolved, ok = runtime.ResolveInteractionDefinition(definition.Kind, definition.Ref)
+	if !ok || *resolved.Catalog[0].Stock != 1 {
+		t.Fatal("resolved stock aliases runtime definition")
+	}
+	interactWithMerchantForBuy(t, flow, actorID)
+	request := decodeSingleFrame(t, shopproto.EncodeClientBuy(shopproto.ClientBuyPacket{CatalogSlot: 0}))
+	out, err := flow.HandleClientFrame(request)
+	if err != nil || len(out) == 0 {
+		t.Fatalf("first buy: frames=%d err=%v", len(out), err)
+	}
+	before, err := accounts.Load(login)
+	if err != nil || before.Characters[0].Gold != 75 || len(before.Characters[0].Inventory) != 1 {
+		t.Fatalf("first buy: account=%+v err=%v", before, err)
+	}
+	out, err = flow.HandleClientFrame(request)
+	if err != nil || len(out) != 0 {
+		t.Fatalf("sold out: frames=%d err=%v", len(out), err)
+	}
+	assertMerchantStateUnchanged(t, runtime, accounts, login, before.Characters[0], "sold out")
+}
+
+func TestMerchantFiniteStockPersistenceFailureThenRetry(t *testing.T) {
+	buyer := merchantBuyerCharacter("FiniteRetry", 0x0104012e, 0x0205012e, 125, nil)
+	definition := defaultMerchantCatalogDefinition()
+	stock := uint32(1)
+	definition.Catalog[0].Stock = &stock
+	accounts := &selectiveFailingAccountStore{}
+	runtime, _, flow, actorID, login := setupMerchantBuySessionWithStoresAndCatalogDefinition(t, "finite-retry", 0x2e2e2e2e, buyer, loginticket.NewFileStore(t.TempDir()), accounts, definition)
+	defer closeSessionFlow(t, flow)
+	interactWithMerchantForBuy(t, flow, actorID)
+	request := decodeSingleFrame(t, shopproto.EncodeClientBuy(shopproto.ClientBuyPacket{CatalogSlot: 0}))
+	accounts.failSaveLogin = login
+	out, err := flow.HandleClientFrame(request)
+	if err != nil || len(out) != 0 {
+		t.Fatalf("failed save frames=%d err=%v", len(out), err)
+	}
+	assertMerchantStateUnchanged(t, runtime, accounts, login, buyer, "failed save")
+	accounts.failSaveLogin = ""
+	out, err = flow.HandleClientFrame(request)
+	if err != nil || len(out) == 0 {
+		t.Fatalf("retry frames=%d err=%v", len(out), err)
+	}
+	account, err := accounts.Load(login)
+	if err != nil || account.Characters[0].Gold != 75 {
+		t.Fatalf("retry account=%+v err=%v", account, err)
+	}
+	out, err = flow.HandleClientFrame(request)
+	if err != nil || len(out) != 0 {
+		t.Fatalf("exhaustion frames=%d err=%v", len(out), err)
+	}
+	assertMerchantStateUnchanged(t, runtime, accounts, login, account.Characters[0], "exhaustion")
+}
+
+func TestMerchantFiniteStockSharedBetweenViewers(t *testing.T) {
+	first := merchantBuyerCharacter("FiniteFirst", 0x0104012e, 0x0205012e, 125, nil)
+	second := merchantBuyerCharacter("FiniteSecond", 0x0104012f, 0x0205012f, 125, nil)
+	definition := defaultMerchantCatalogDefinition()
+	stock := uint32(1)
+	definition.Catalog[0].Stock = &stock
+	tickets := loginticket.NewFileStore(t.TempDir())
+	accounts := accountstore.NewFileStore(t.TempDir())
+	runtime, _, flow1, actor, _ := setupMerchantBuySessionWithStoresAndCatalogDefinition(t, "finite-first", 0x2e2e2e2e, first, tickets, accounts, definition)
+	defer closeSessionFlow(t, flow1)
+	issuePeerTicket(t, tickets, "finite-second", 0x2f2f2f2f, second)
+	if err := accounts.Save(accountstore.Account{Login: "finite-second", Empire: second.Empire, Characters: []loginticket.Character{second}}); err != nil {
+		t.Fatal(err)
+	}
+	flow2, _ := enterGameWithLoginTicket(t, runtime.SessionFactory(), "finite-second", 0x2f2f2f2f)
+	defer closeSessionFlow(t, flow2)
+	interactWithMerchantForBuy(t, flow1, actor)
+	interactWithMerchantForBuy(t, flow2, actor)
+	request := decodeSingleFrame(t, shopproto.EncodeClientBuy(shopproto.ClientBuyPacket{CatalogSlot: 0}))
+	type result struct {
+		frames int
+		err    error
+	}
+	results := make(chan result, 2)
+	go func() { out, err := flow1.HandleClientFrame(request); results <- result{len(out), err} }()
+	go func() { out, err := flow2.HandleClientFrame(request); results <- result{len(out), err} }()
+	a, b := <-results, <-results
+	if a.err != nil || b.err != nil || (a.frames == 0) == (b.frames == 0) {
+		t.Fatalf("concurrent buyers: %+v %+v", a, b)
+	}
+	one, err := accounts.Load("finite-first")
+	if err != nil {
+		t.Fatal(err)
+	}
+	two, err := accounts.Load("finite-second")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if one.Characters[0].Gold+two.Characters[0].Gold != 200 || len(one.Characters[0].Inventory)+len(two.Characters[0].Inventory) != 1 {
+		t.Fatalf("accounts: %+v %+v", one.Characters[0], two.Characters[0])
 	}
 }
 

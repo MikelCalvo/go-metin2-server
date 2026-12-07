@@ -1,6 +1,8 @@
 package interactionstore
 
 import (
+	"bytes"
+	"encoding/json"
 	"errors"
 	"sort"
 	"strings"
@@ -63,11 +65,33 @@ var (
 )
 
 type MerchantCatalogEntry struct {
-	Tab      uint8  `json:"tab,omitempty"`
-	Slot     uint16 `json:"slot"`
-	ItemVnum uint32 `json:"item_vnum"`
-	Price    uint64 `json:"price"`
-	Count    uint16 `json:"count"`
+	Tab      uint8   `json:"tab,omitempty"`
+	Slot     uint16  `json:"slot"`
+	ItemVnum uint32  `json:"item_vnum"`
+	Price    uint64  `json:"price"`
+	Count    uint16  `json:"count"`
+	Stock    *uint32 `json:"stock,omitempty"`
+}
+
+func (entry *MerchantCatalogEntry) UnmarshalJSON(data []byte) error {
+	type plain MerchantCatalogEntry
+	var fields map[string]json.RawMessage
+	if err := json.Unmarshal(data, &fields); err != nil {
+		return err
+	}
+	for key, raw := range fields {
+		if strings.EqualFold(key, "stock") && bytes.Equal(bytes.TrimSpace(raw), []byte("null")) {
+			return errors.New("stock cannot be null")
+		}
+	}
+	var value plain
+	decoder := json.NewDecoder(bytes.NewReader(data))
+	decoder.DisallowUnknownFields()
+	if err := decoder.Decode(&value); err != nil {
+		return err
+	}
+	*entry = MerchantCatalogEntry(value)
+	return nil
 }
 
 // MerchantCatalogTab authors one START_EX tab. Catalog entries select a tab by
@@ -369,7 +393,14 @@ func validMerchantCatalog(catalog []MerchantCatalogEntry) bool {
 	if len(catalog) == 0 || len(catalog) > 40 {
 		return false
 	}
+	stockEntries := 0
 	for i, entry := range catalog {
+		if entry.Stock != nil {
+			stockEntries++
+			if *entry.Stock == 0 || stockEntries > 1 {
+				return false
+			}
+		}
 		if entry.Tab != 0 || entry.Slot != uint16(i) {
 			return false
 		}
@@ -391,6 +422,9 @@ func validMerchantCatalogTabs(tabs []MerchantCatalogTab, catalog []MerchantCatal
 	}
 	var nextSlots [ShopPreviewTabMax]uint16
 	for _, entry := range catalog {
+		if entry.Stock != nil {
+			return false
+		}
 		if int(entry.Tab) >= len(tabs) || entry.Slot != nextSlots[entry.Tab] || entry.Slot >= 40 {
 			return false
 		}
@@ -432,6 +466,12 @@ func cloneCatalog(catalog []MerchantCatalogEntry) []MerchantCatalogEntry {
 	}
 	cloned := make([]MerchantCatalogEntry, len(catalog))
 	copy(cloned, catalog)
+	for i := range cloned {
+		if cloned[i].Stock != nil {
+			stock := *cloned[i].Stock
+			cloned[i].Stock = &stock
+		}
+	}
 	return cloned
 }
 

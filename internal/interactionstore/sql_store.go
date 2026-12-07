@@ -193,6 +193,11 @@ func validateSQLSnapshot(snapshot Snapshot) error {
 		if d.Kind == KindOpenCube || len(d.Tabs) != 0 {
 			return fmt.Errorf("%w: interaction kind or tabs not representable by tip-0013", ErrInvalidSnapshot)
 		}
+		for _, entry := range d.Catalog {
+			if entry.Stock != nil {
+				return fmt.Errorf("%w: merchant stock not representable by tip-0013", ErrInvalidSnapshot)
+			}
+		}
 	}
 	return nil
 }

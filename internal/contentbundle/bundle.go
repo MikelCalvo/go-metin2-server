@@ -783,6 +783,7 @@ type ShopCatalogEntrySummary struct {
 	ItemName             string                   `json:"item_name"`
 	Count                uint16                   `json:"count"`
 	Price                uint64                   `json:"price"`
+	Stock                *uint32                  `json:"stock,omitempty"`
 	Stackable            bool                     `json:"stackable"`
 	MaxCount             uint16                   `json:"max_count"`
 	ShopBuyPrice         uint64                   `json:"shop_buy_price,omitempty"`
@@ -2427,6 +2428,10 @@ func cloneShopCatalogEntrySummaries(entries []ShopCatalogEntrySummary) []ShopCat
 	cloned := make([]ShopCatalogEntrySummary, len(entries))
 	copy(cloned, entries)
 	for i := range cloned {
+		if cloned[i].Stock != nil {
+			stock := *cloned[i].Stock
+			cloned[i].Stock = &stock
+		}
 		cloned[i].UseEffect = cloneItemTemplateUseEffect(cloned[i].UseEffect)
 		cloned[i].EquipEffect = cloneItemTemplatePointEffect(cloned[i].EquipEffect)
 	}
@@ -3948,6 +3953,7 @@ func shopCatalogSummary(definition interactionstore.Definition, itemTemplatesByV
 			ItemName:             template.Name,
 			Count:                entry.Count,
 			Price:                entry.Price,
+			Stock:                entry.Stock,
 			Stackable:            template.Stackable,
 			MaxCount:             template.MaxCount,
 			ShopBuyPrice:         template.ShopBuyPrice,
