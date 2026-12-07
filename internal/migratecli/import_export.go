@@ -3,12 +3,14 @@ package migratecli
 import (
 	"context"
 	"database/sql"
+	"errors"
 	"flag"
 	"fmt"
 	"io"
 	"strings"
 
 	"github.com/MikelCalvo/go-metin2-server/internal/accountstore"
+	"github.com/MikelCalvo/go-metin2-server/internal/cubestore"
 	"github.com/MikelCalvo/go-metin2-server/internal/itemstore"
 	"github.com/MikelCalvo/go-metin2-server/internal/loginticket"
 	"github.com/MikelCalvo/go-metin2-server/internal/queststate"
@@ -46,7 +48,7 @@ func runImportExport(args []string, stdin io.Reader, stdout io.Writer, stderr io
 		printImportExportUsage(stderr)
 		return exitUsage
 	}
-	if !isSupportedExportQuarantineKind(kind) {
+	if kind != "cube-recipe-state" && !isSupportedExportQuarantineKind(kind) {
 		fmt.Fprintf(stderr, "unsupported import-export kind %q\n", kind)
 		printImportExportUsage(stderr)
 		return exitUsage
@@ -79,6 +81,10 @@ func runImportExport(args []string, stdin io.Reader, stdout io.Writer, stderr io
 
 	exportRaw, err := normalizeImportExportJSON(raw)
 	if err != nil {
+		if kind == "cube-recipe-state" {
+			fmt.Fprintln(stderr, "import-export: invalid cube recipe JSON")
+			return exitError
+		}
 		writeMigrationCommandError(stderr, dsn, "import-export: %v", err)
 		return exitError
 	}
@@ -97,6 +103,10 @@ func runImportExport(args []string, stdin io.Reader, stdout io.Writer, stderr io
 
 	db, err := sql.Open(strings.TrimSpace(driverName), strings.TrimSpace(dsn))
 	if err != nil {
+		if kind == "cube-recipe-state" {
+			fmt.Fprintln(stderr, "import-export: unable to open database")
+			return exitError
+		}
 		writeMigrationCommandError(stderr, dsn, "import-export: open database driver %q: %v", strings.TrimSpace(driverName), err)
 		return exitError
 	}
@@ -104,6 +114,14 @@ func runImportExport(args []string, stdin io.Reader, stdout io.Writer, stderr io
 
 	result, err := importExportPayload(context.Background(), db, kind, decoded, confirmReplaceScoped)
 	if err != nil {
+		if kind == "cube-recipe-state" {
+			if errors.Is(err, cubestore.ErrCubeRecipeStateImportSchemaRequired) {
+				fmt.Fprintln(stderr, "import-export: cube recipe schema 0031 is required")
+			} else {
+				fmt.Fprintln(stderr, "import-export: cube recipe database import failed")
+			}
+			return exitError
+		}
 		writeMigrationCommandError(stderr, dsn, "import-export: %v", err)
 		return exitError
 	}
@@ -112,6 +130,12 @@ func runImportExport(args []string, stdin io.Reader, stdout io.Writer, stderr io
 
 func decodeImportExportPayload(kind string, raw []byte) (any, error) {
 	switch kind {
+	case "cube-recipe-state":
+		var export cubestore.CubeRecipeStateExport
+		if err := decodeStrictJSON(raw, &export); err != nil {
+			return nil, fmt.Errorf("%w: malformed cube recipe JSON", errInvalidExportQuarantineInput)
+		}
+		return export, nil
 	case "account-character-roster":
 		var export accountstore.AccountCharacterRosterExport
 		if err := decodeStrictJSON(raw, &export); err != nil {
@@ -179,6 +203,12 @@ func decodeImportExportPayload(kind string, raw []byte) (any, error) {
 
 func quarantineImportExportPayload(kind string, payload any) error {
 	switch kind {
+	case "cube-recipe-state":
+		canonical, _, err := cubestore.QuarantineCubeRecipeStateExport(payload.(cubestore.CubeRecipeStateExport))
+		if err != nil || !cubeRecipePositionsContiguous(canonical) {
+			return fmt.Errorf("%w: invalid cube recipe export", errInvalidExportQuarantineInput)
+		}
+		return nil
 	case "account-character-roster":
 		_, _, err := accountstore.QuarantineAccountCharacterRosterExport(payload.(accountstore.AccountCharacterRosterExport))
 		return err
@@ -216,6 +246,11 @@ func quarantineImportExportPayload(kind string, payload any) error {
 
 func importExportPayload(ctx context.Context, db *sql.DB, kind string, payload any, replaceScoped bool) (any, error) {
 	switch kind {
+	case "cube-recipe-state":
+		if replaceScoped {
+			return nil, fmt.Errorf("cube recipe scoped replace is not supported")
+		}
+		return cubestore.ImportCubeRecipeState(ctx, db, payload.(cubestore.CubeRecipeStateExport))
 	case "account-character-roster":
 		opts := accountstore.ImportAccountCharacterRosterOptions{Replace: replaceScoped}
 		return accountstore.ImportAccountCharacterRoster(ctx, db, payload.(accountstore.AccountCharacterRosterExport), opts)
@@ -257,6 +292,7 @@ func printImportExportUsage(w io.Writer) {
 	fmt.Fprintln(w, "notes:")
 	fmt.Fprintln(w, "  --i-confirm-scoped-replace is tip-0002 account-character-roster, tip-0003 character-item-state, tip-0004 character-quest-state, tip-0011 character-point-state, tip-0015 character-safebox-state, tip-0023 character-myshop-unit-prices, tip-0010 bootstrap-ground-item-state, tip-0009 item-template-state, tip-0013 static-actor-content-state, or tip-0007 auth-login-ticket-handoff only; insert-only remains the default")
 	fmt.Fprintln(w, "kinds:")
+	fmt.Fprintln(w, "  cube-recipe-state (insert-only)")
 	for _, kind := range exportQuarantineKinds {
 		fmt.Fprintf(w, "  %s\n", kind)
 	}

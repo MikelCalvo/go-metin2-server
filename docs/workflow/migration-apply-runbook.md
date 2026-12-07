@@ -287,6 +287,12 @@ Do not use this runbook to justify:
 
 ## Related: quarantined export SQL import
 
+For `cube-recipe-state`, use `import-export` explicitly only after applying 0031
+and arranging an appropriate linked driver and backup. It accepts a bounded raw
+or quarantined export, inserts transactionally without replacement, and returns
+metadata only. Scoped replace, result status, tree and drill are not supported
+for this kind; there is no automatic FileStore import or daemon cutover.
+
 After schema migrations are applied, operators can backfill retained migration-shaped exports with `metin2-migrate import-export --kind <kind> --export <path> --driver <driver> --dsn <dsn> --i-confirm-sql-import`. This reuses the programmatic `Import*` seams (insert-only by default; no silent upsert) and still does not register a stock production driver. Every landed tip kind also accepts opt-in `--i-confirm-scoped-replace` to delete-then-insert only that export's scope inside one transaction: tip-`0002` `account-character-roster`, tip-`0003` `character-item-state`, tip-`0004` `character-quest-state`, tip-`0011` `character-point-state`, tip-`0015` `character-safebox-state`, tip-`0023` `character-myshop-unit-prices`, tip-`0010` `bootstrap-ground-item-state`, tip-`0009` `item-template-state`, tip-`0013` `static-actor-content-state`, and tip-`0007` `auth-login-ticket-handoff`. See the matching GREEN plans under `docs/plans/2026-08-31` through `2026-09-03` and [CLI import-export](../plans/2026-08-27-cli-import-export.md).
 
 For a retained `export-quarantine-drill` tree, the printer keeps gated `$BASE/export-tree-status.json` plus `$BASE/export-tree-status-status.json` after the last `quarantine-export` line (`--require-quarantine-complete` only) so operators can fail closed before this import walk — see [CLI export-quarantine-drill export-tree-status contract freeze](../plans/2026-09-08-cli-export-quarantine-drill-export-tree-status-contract-freeze.md). Then print the reviewable import walk without embedding a DSN via:

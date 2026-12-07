@@ -26,7 +26,7 @@ const maxExportQuarantineBytes = 1 << 20
 var errInvalidExportQuarantineInput = errors.New("invalid export quarantine input")
 
 // exportQuarantineKinds is the shared ten-kind set for import, tree and drill
-// workflows. Quarantine-only kinds must not be added to this array.
+// workflows. Standalone quarantine/import kinds must not be added to this array.
 var exportQuarantineKinds = []string{
 	"account-character-roster",
 	"character-item-state",

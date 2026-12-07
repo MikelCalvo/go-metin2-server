@@ -12,7 +12,7 @@ func TestExportQuarantineKindsRemainClosedWithoutCubeRecipeState(t *testing.T) {
 	}
 	for _, kind := range exportQuarantineKinds {
 		if kind == "cube-recipe-state" {
-			t.Fatal("cube-recipe-state must not be a shared import/tree/drill kind")
+			t.Fatal("cube-recipe-state must not be in the shared tree/drill kind set")
 		}
 	}
 }
@@ -32,7 +32,7 @@ func TestRunQuarantineExportRejectsMalformedCubeRecipeState(t *testing.T) {
 	}
 }
 
-func TestRunImportExportRejectsCubeRecipeStateKind(t *testing.T) {
+func TestRunImportExportCubeRecipeStateRequiresConfirmation(t *testing.T) {
 	var stdout bytes.Buffer
 	var stderr bytes.Buffer
 	code := Run([]string{
@@ -41,7 +41,6 @@ func TestRunImportExportRejectsCubeRecipeStateKind(t *testing.T) {
 		"--export", "-",
 		"--driver", "sqlite",
 		"--dsn", "memory://cube-recipe-state",
-		"--i-confirm-sql-import",
 	}, strings.NewReader(`{}`), &stdout, &stderr)
 	if code != exitUsage {
 		t.Fatalf("expected usage exit %d, got %d stderr=%q", exitUsage, code, stderr.String())
@@ -49,8 +48,8 @@ func TestRunImportExportRejectsCubeRecipeStateKind(t *testing.T) {
 	if stdout.Len() != 0 {
 		t.Fatalf("expected no stdout on usage error, got %q", stdout.String())
 	}
-	if !strings.Contains(stderr.String(), `unsupported import-export kind "cube-recipe-state"`) {
-		t.Fatalf("stderr = %q, want unsupported cube-recipe-state kind", stderr.String())
+	if !strings.Contains(stderr.String(), `--i-confirm-sql-import is required`) {
+		t.Fatalf("stderr = %q, want confirmation requirement", stderr.String())
 	}
 }
 

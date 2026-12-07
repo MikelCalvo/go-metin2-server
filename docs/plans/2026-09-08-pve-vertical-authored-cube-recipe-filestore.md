@@ -47,7 +47,7 @@ The initial SQL catalog companion was schema-only beside the already-owned
 `cubestore.FileStore`. FileStore remains the default live rematerialize / backup
 path. That companion did not introduce extra `/local/cube-recipe*` backup
 endpoints, CLI kinds, a stock production driver, remote admin, or secrets in git.
-The later quarantine-only CLI contract is described below.
+The later offline quarantine and import CLI contracts are described below.
 
 Contract:
 
@@ -66,8 +66,8 @@ Contract:
    - `Validate` / `QuarantineCubeRecipeStateExport`
    - `ImportCubeRecipeState` (quarantine → require ledger `31` /
      `cube_recipe_state` → parameterized INSERT; opt-in scoped replace)
-5. CLI `quarantine-export` / `import-export` kinds stay the closed ten-kind
-   set. `cube-recipe-state` is a cubestore primitive only in this slice.
+5. At that stage CLI kinds stayed the closed ten-kind set; later standalone
+   cube quarantine and import are described below.
 6. At this schema/import-only stage, upsert-by-default, stock production
    driver, DB-backed live cube loading, and extra `/local/cube-recipe*` backup
    routes remained deferred. The opt-in repository below is the later slice.
@@ -101,7 +101,17 @@ and a file must be regular and not a symlink. Missing collections, malformed
 rows, sparse option indexes or material positions and invalid OR groups fail
 closed. This is offline only: no SQL execution, driver, daemon mutation or
 automatic migration. The shared ten-kind import, status, tree and drill sets
-remain unchanged; cube recipes are a quarantine-only CLI kind.
+remain unchanged except for the explicit offline import described below.
+
+## Offline cube import contract
+
+`import-export --kind cube-recipe-state` accepts raw or quarantined 0031
+exports with the same bounded input and contiguous-position quarantine rules.
+It requires SQL import confirmation and a linked driver, then performs only
+the existing transactional insert-only import against an applied 0031 ledger.
+Scoped replace is rejected. Success emits metadata only; failures must not
+expose recipe data, SQL or DSNs. Import-result status, tree and drill sets stay
+closed; no daemon wiring, production driver or automatic import is added.
 
 ## Verification
 
