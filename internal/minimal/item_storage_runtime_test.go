@@ -11,6 +11,7 @@ import (
 	itemcatalog "github.com/MikelCalvo/go-metin2-server/internal/itemstore"
 	"github.com/MikelCalvo/go-metin2-server/internal/loginticket"
 	chatproto "github.com/MikelCalvo/go-metin2-server/internal/proto/chat"
+	interactproto "github.com/MikelCalvo/go-metin2-server/internal/proto/interact"
 	itemproto "github.com/MikelCalvo/go-metin2-server/internal/proto/item"
 	loginproto "github.com/MikelCalvo/go-metin2-server/internal/proto/login"
 	quickslotproto "github.com/MikelCalvo/go-metin2-server/internal/proto/quickslot"
@@ -2879,6 +2880,137 @@ func TestGameRuntimeSafeboxCheckoutIntoDisplayedExchangeCellFailsClosedWithoutCl
 		t.Fatalf("expected displayed-exchange locked safebox check-out peer cancel END, got %d", len(queuedCancel))
 	}
 	assertExchangeEndFrame(t, queuedCancel[0], "displayed-exchange locked safebox check-out peer cancel")
+}
+
+func TestGameRuntimeNpcOpenMallGuards(t *testing.T) {
+	for _, scenario := range []string{"quest", "range", "unknown", "safebox", "cube", "merchant", "exchange"} {
+		t.Run(scenario, func(t *testing.T) {
+			tickets := loginticket.NewFileStore(t.TempDir())
+			owner := peerVisibilityCharacter("MallGuard", 0x010309b2, 0x020409b2, 1100, 2100, 0, 101, 201)
+			issuePeerTicket(t, tickets, "mall-guard", 0x707079b2, owner)
+			definition := interactionstore.Definition{Kind: interactionstore.KindOpenMall, Ref: "npc:mall"}
+			if scenario == "quest" {
+				definition.QuestRef, definition.QuestFlag, definition.QuestFrom = "quest:first_steps", "met_guide", 1
+			}
+			definitions := []interactionstore.Definition{definition}
+			if scenario == "merchant" {
+				definitions = append(definitions, defaultMerchantCatalogDefinition())
+			}
+			store := newMemoryInteractionDefinitionStore(t, definitions)
+			runtime, err := newGameRuntimeWithStoresAndTransferTriggers(config.Service{LegacyAddr: ":13000", PublicAddr: "127.0.0.1"}, tickets, nil, nil, store, nil)
+			if err != nil {
+				t.Fatal(err)
+			}
+			x, y := int32(1100), int32(2100)
+			if scenario == "range" {
+				x, y = 2600, 3600
+			}
+			actor, ok := runtime.RegisterStaticActorWithInteraction("Mall", 1, x, y, 20001, interactionstore.KindOpenMall, "npc:mall")
+			if !ok {
+				t.Fatal("register mall")
+			}
+			var merchantVID uint32
+			if scenario == "merchant" {
+				merchant, ok := runtime.RegisterStaticActorWithInteraction("Merchant", 1, 1200, 2200, 20002, interactionstore.KindShopPreview, "npc:merchant")
+				if !ok {
+					t.Fatal("register merchant")
+				}
+				merchantVID = uint32(merchant.EntityID)
+			}
+			flow, _ := enterGameWithLoginTicket(t, runtime.SessionFactory(), "mall-guard", 0x707079b2)
+			defer closeSessionFlow(t, flow)
+			if scenario == "safebox" || scenario == "cube" {
+				command := "/open_safebox"
+				if scenario == "cube" {
+					command = "/open_cube"
+				}
+				frames, err := flow.HandleClientFrame(decodeSingleFrame(t, chatproto.EncodeClientChat(chatproto.ClientChatPacket{Type: chatproto.ChatTypeTalking, Message: command})))
+				if err != nil || len(frames) == 0 {
+					t.Fatalf("open shell: %d %v", len(frames), err)
+				}
+			}
+			if scenario == "merchant" {
+				frames, err := flow.HandleClientFrame(decodeSingleFrame(t, interactproto.EncodeRequest(interactproto.RequestPacket{TargetVID: merchantVID})))
+				if err != nil || len(frames) != 1 {
+					t.Fatalf("open merchant: %d %v", len(frames), err)
+				}
+			}
+			if scenario == "exchange" {
+				peer := peerVisibilityCharacter("MallPeer", 0x010309b3, 0x020409b3, 1100, 2100, 0, 101, 201)
+				issuePeerTicket(t, tickets, "mall-peer", 0x707079b3, peer)
+				peerFlow, _ := enterGameWithLoginTicket(t, runtime.SessionFactory(), "mall-peer", 0x707079b3)
+				defer closeSessionFlow(t, peerFlow)
+				frames, err := flow.HandleClientFrame(decodeSingleFrame(t, itemproto.EncodeClientExchange(itemproto.ClientExchangePacket{Subheader: itemproto.ExchangeSubheaderStart, Arg1: peer.VID})))
+				if err != nil || len(frames) == 0 {
+					t.Fatalf("open exchange: %d %v", len(frames), err)
+				}
+			}
+			target := uint32(actor.EntityID)
+			if scenario == "unknown" {
+				target = 0x7ffffffe
+			}
+			frames, err := flow.HandleClientFrame(decodeSingleFrame(t, interactproto.EncodeRequest(interactproto.RequestPacket{TargetVID: target})))
+			if err != nil {
+				t.Fatal(err)
+			}
+			if scenario == "unknown" && len(frames) == 0 {
+				return
+			}
+			if len(frames) != 1 {
+				t.Fatalf("expected one rejection, got %d", len(frames))
+			}
+			delivery, err := chatproto.DecodeChatDelivery(decodeSingleFrame(t, frames[0]))
+			if err != nil || delivery.Type != chatproto.ChatTypeInfo {
+				t.Fatalf("not an info rejection: %+v %v", delivery, err)
+			}
+			if scenario == "quest" && delivery.Message != "Quest requirements are not met." {
+				t.Fatalf("quest rejection: %+v", delivery)
+			}
+			if scenario == "range" && delivery.Message != "You are too far away to interact with that target." {
+				t.Fatalf("range rejection: %+v", delivery)
+			}
+		})
+	}
+}
+
+func TestGameRuntimeNpcOpenMallRematerializes(t *testing.T) {
+	tickets := loginticket.NewFileStore(t.TempDir())
+	accounts := accountstore.NewFileStore(t.TempDir())
+	owner := peerVisibilityCharacter("NpcMallOwner", 0x010309b1, 0x020409b1, 1100, 2100, 0, 101, 201)
+	login := "npc-mall-owner"
+	issuePeerTicket(t, tickets, login, 0x707079b1, owner)
+	if err := accounts.Save(accountstore.Account{Login: login, Empire: owner.Empire, Characters: cloneCharacters([]loginticket.Character{owner})}); err != nil {
+		t.Fatal(err)
+	}
+	items := newItemTemplateStore(t, []itemcatalog.Template{{Vnum: 27001, Name: "Potion", Stackable: true, MaxCount: 200}})
+	defs := newMemoryInteractionDefinitionStore(t, []interactionstore.Definition{{Kind: interactionstore.KindOpenMall, Ref: "npc:mall"}})
+	runtime, err := newGameRuntimeWithStoresAndTransferTriggersAndItemStore(config.Service{LegacyAddr: ":13000", PublicAddr: "127.0.0.1"}, tickets, accounts, nil, defs, items, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	runtime.SeedMallCellsForTest(login, owner.ID, map[uint8]inventory.ItemInstance{0: {ID: 1901, Vnum: 27001, Count: 2}, 7: {ID: 1902, Vnum: 27001, Count: 1}})
+	actor, ok := runtime.RegisterStaticActorWithInteraction("Mall", 1, 1100, 2100, 20001, interactionstore.KindOpenMall, "npc:mall")
+	if !ok {
+		t.Fatal("register mall")
+	}
+	flow, _ := enterGameWithLoginTicket(t, runtime.SessionFactory(), login, 0x707079b1)
+	defer closeSessionFlow(t, flow)
+	out, err := flow.HandleClientFrame(decodeSingleFrame(t, interactproto.EncodeRequest(interactproto.RequestPacket{TargetVID: uint32(actor.EntityID)})))
+	if err != nil || len(out) != 2 {
+		t.Fatalf("interact: %d frames, %v", len(out), err)
+	}
+	open, err := itemproto.DecodeMallOpen(decodeSingleFrame(t, out[0]))
+	if err != nil || open.Size != 1 {
+		t.Fatalf("mall open: %+v %v", open, err)
+	}
+	item, err := itemproto.DecodeMallSet(decodeSingleFrame(t, out[1]))
+	if err != nil || item.Position.Cell != 0 || item.Vnum != 27001 || item.Count != 2 {
+		t.Fatalf("mall set: %+v %v", item, err)
+	}
+	if queued := flushServerFrames(t, flow); len(queued) != 0 {
+		t.Fatalf("queued frames: %d", len(queued))
+	}
+	assertExchangeAccountUnchanged(t, accounts, login, owner, "npc mall owner")
 }
 
 func TestGameRuntimeOpenMallEmitsOpenWithoutMutation(t *testing.T) {

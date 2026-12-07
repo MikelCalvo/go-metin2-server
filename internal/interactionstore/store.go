@@ -18,6 +18,7 @@ const (
 	KindShopPreview = "shop_preview"
 	KindOpenSafebox = "open_safebox"
 	KindOpenCube    = "open_cube"
+	KindOpenMall    = "open_mall"
 	KindQuestFlag   = "quest_flag"
 
 	MerchantCatalogMaxEntryPrice uint64 = 1<<32 - 1
@@ -229,7 +230,7 @@ func validateSnapshot(snapshot Snapshot) error {
 
 func validKind(kind string) bool {
 	switch kind {
-	case KindInfo, KindTalk, KindWarp, KindShopPreview, KindOpenSafebox, KindOpenCube, KindQuestFlag:
+	case KindInfo, KindTalk, KindWarp, KindShopPreview, KindOpenSafebox, KindOpenCube, KindOpenMall, KindQuestFlag:
 		return true
 	default:
 		return false
@@ -288,7 +289,7 @@ func validDefinition(definition Definition) bool {
 		return validMerchantCatalogTabs(definition.Tabs, definition.Catalog)
 	case KindWarp:
 		return definition.Title == "" && validDefinitionText(definition.Text) && len(definition.Catalog) == 0 && len(definition.Tabs) == 0 && definition.MapIndex != 0 && definition.X != 0 && definition.Y != 0 && definition.Size == 0 && definition.RewardExperience == 0 && definition.RewardGold == 0 && definition.ConsumeGold == 0 && definition.ConsumeExperience == 0 && !hasRewardItems(definition) && !hasConsumeItems(definition) && validOptionalServiceQuestGate(definition)
-	case KindOpenSafebox:
+	case KindOpenSafebox, KindOpenMall:
 		return definition.Title == "" && validDefinitionText(definition.Text) && len(definition.Catalog) == 0 && len(definition.Tabs) == 0 && definition.MapIndex == 0 && definition.X == 0 && definition.Y == 0 && definition.Size <= OpenSafeboxSizeMax && definition.RewardExperience == 0 && definition.RewardGold == 0 && definition.ConsumeGold == 0 && definition.ConsumeExperience == 0 && !hasRewardItems(definition) && !hasConsumeItems(definition) && validOptionalServiceQuestGate(definition)
 	case KindOpenCube:
 		// open_cube reuses the live actor RaceNum as the cube NPC vnum (oracle

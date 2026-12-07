@@ -10446,6 +10446,19 @@ func newGameRuntimeWithOptionalGroundSQL(cfg config.Service, store loginticket.S
 						markInteractionCooldown(packet.TargetVID)
 						return gameflow.InteractionResult{Accepted: true, Frames: frames}
 					}
+					if resolution.Definition.Kind == interactionstore.KindOpenMall {
+						if hasActiveMerchantBuy || hasActiveSafeboxOpen || hasActiveRefineDialog || hasActiveCubeOpen || hasActiveMyShopOpen || activeGuestMyShopHostVID != 0 || (ownsLiveSharedWorldSession() && sharedWorld != nil && sharedWorld.hasActiveExchange(sharedWorldID)) {
+							markInteractionCooldown(packet.TargetVID)
+							return gameflow.InteractionResult{Accepted: true, Frames: [][]byte{chatproto.EncodeChatDelivery(chatproto.ChatDeliveryPacket{Type: chatproto.ChatTypeInfo, Message: exchangeRequesterMerchantBusyInfoMessage})}}
+						}
+						frames := make([][]byte, 0, 2)
+						if resolution.Delivery != nil {
+							frames = append(frames, chatproto.EncodeChatDelivery(*resolution.Delivery))
+						}
+						frames = append(frames, openMallPresentation(interactionstore.EffectiveOpenSafeboxSize(resolution.Definition))...)
+						markInteractionCooldown(packet.TargetVID)
+						return gameflow.InteractionResult{Accepted: true, Frames: frames}
+					}
 					if resolution.Definition.Kind == interactionstore.KindOpenCube {
 						npcVnum := resolution.Actor.RaceNum
 						if npcVnum == 0 {
@@ -16283,7 +16296,7 @@ func (r *gameRuntime) resolveStaticActorInteraction(subjectID uint64, targetVID 
 			return resolution
 		}
 	}
-	if definition.Kind == interactionstore.KindOpenSafebox {
+	if definition.Kind == interactionstore.KindOpenSafebox || definition.Kind == interactionstore.KindOpenMall {
 		if !interactionstore.ValidDefinition(definition) {
 			resolution.Failure = staticActorInteractionFailureUnsupportedKind
 			resolution.Delivery = staticActorInteractionFailureDelivery(resolution.Failure)
@@ -16926,6 +16939,22 @@ func (r *gameRuntime) interactionDefinitionVisibilityPreview(characterName strin
 			return summary, true
 		}
 		return fmt.Sprintf("%s [%s]", message, summary), true
+	case interactionstore.KindOpenMall:
+		if characterName != "" && interactionstore.HasServiceQuestGate(definition) {
+			ok, err := r.serviceQuestGateSatisfied(characterName, definition)
+			if err != nil {
+				return "", false
+			}
+			if !ok {
+				message, ok := staticActorInteractionFailureMessage(staticActorInteractionFailureQuestCurrentValueMismatch)
+				return message, ok
+			}
+		}
+		summary := fmt.Sprintf("open_mall size %d", interactionstore.EffectiveOpenSafeboxSize(definition))
+		if message := strings.TrimSpace(definition.Text); message != "" {
+			return fmt.Sprintf("%s [%s]", message, summary), true
+		}
+		return summary, true
 	case interactionstore.KindQuestFlag:
 		if characterName == "" {
 			return questFlagRewardPreview(definition.Text, definition, r.itemTemplates), true

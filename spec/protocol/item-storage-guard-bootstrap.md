@@ -255,7 +255,7 @@ Malformed payload sizes fail at the codec/dispatcher boundary rather than reachi
 
 ## First bootstrap mall-open presentation seam
 
-This contract now freezes the first same-socket mall open presentation plus one accepted `MALL_CHECKOUT`, one same-window mall `ITEM_MOVE`, and durable same-account mall FileStore rematerialize without inventing mall password change, cash-shop purchase, mall money, NPC mall open, or mall check-in:
+This contract freezes the same-socket mall open presentation plus one accepted `MALL_CHECKOUT`, one same-window mall `ITEM_MOVE`, and durable same-account mall FileStore rematerialize without inventing mall password change, cash-shop purchase, mall money, or mall check-in. Authored NPC `open_mall` reuses this presentation through `INTERACT`, as specified in `npc-service-interactions-bootstrap.md`:
 
 - the local slash harness `/open_mall [size]` is the no-password lab opener: while the session is already in `GAME` and above the bootstrap zero-HP floor it marks the selected character's same-socket mall presentation as open and emits self-only `GC::MALL_OPEN` with an in-range size, then rematerializes in-range durable same-account mall cells as self-only `MALL_SET` (`size * 5` capacity; omitted size defaults to `1` on first open and reuses the remembered size on later idempotent refresh);
 - out-of-range / invalid `/open_mall` attempts stay fail-closed with no `MALL_OPEN`, no ordinary talking-chat fallthrough, and no open-flag mutation;
@@ -273,7 +273,7 @@ Later slices must write a new contract before broadening storage behavior. In pa
 - runtime emission policy for mall check-in / mall money / mall merge-or-split frames beyond the currently owned lab `/open_mall` `MALL_OPEN` + in-range `MALL_SET` rematerialize, accepted `MALL_CHECKOUT` `MALL_DEL` + inventory `ITEM_SET` / `ITEM_UPDATE`, and same-window whole-stack mall `ITEM_MOVE` `MALL_DEL` + destination `MALL_SET`;
 - client packet `SAFEBOX_CHANGE_PASSWORD` / DB answer frames / mall password change;
 - accepted item-move mutation ordering beyond the currently owned whole-stack relocate / compatible-merge and partial-count split / partial-merge open-presentation paths;
-- cash-shop purchase, mall money, NPC mall open, or mall password change;
+- cash-shop purchase, mall money, or mall password change;
 - SQL import/backfill from quarantined safebox exports beyond the currently owned tip-`0015` password/money/cell projection (additive safebox cell instance-socket SQL stays deferred);
 - accepted template-authority policy for mall-only items, cash-shop metadata, or `anti_pk_drop` mutation beyond the currently owned `ITEM_SET.anti_flags` projection, self-only `safebox_reject_message` feedback, and silent open-presentation `anti_save` `SAFEBOX_CHECKIN` reject.
 

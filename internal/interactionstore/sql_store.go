@@ -190,7 +190,7 @@ func validateSQLSnapshot(snapshot Snapshot) error {
 		return err
 	}
 	for _, d := range snapshot.Definitions {
-		if d.Kind == KindOpenCube || len(d.Tabs) != 0 {
+		if d.Kind == KindOpenCube || d.Kind == KindOpenMall || len(d.Tabs) != 0 {
 			return fmt.Errorf("%w: interaction kind or tabs not representable by tip-0013", ErrInvalidSnapshot)
 		}
 		for _, entry := range d.Catalog {

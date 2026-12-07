@@ -32,6 +32,7 @@ The first owned catalog surface is:
 - `DELETE /local/interactions/{kind}/{ref}`
 
 Current rules:
+- `open_mall` accepts optional text and size 1..3 (zero defaults to 1), plus the existing non-mutating quest gate. Canonical kind/ref, foreign-field and dangling-reference validation apply before bundle import. SQL migration/export support is not claimed.
 - bodies always use JSON `kind` and `ref`
 - `ref` is a canonical path-safe interaction key in the form `<namespace>:<name>`; both segments start with a lowercase ASCII letter and then contain only lowercase ASCII letters, digits, or `_`
 - refs without a namespace, refs containing `/`, whitespace, dots, hyphens, uppercase letters, blank segments, or extra `:` separators are rejected before persistence/import
@@ -48,7 +49,7 @@ Current rules:
 - delete fails closed while any bootstrap static actor still references that definition
 - the backing catalog remains deterministic and file-backed under `internal/interactionstore`
 - the file-backed interaction-definition loader rejects JSON `null` document roots, `null` `definitions` collections, unknown top-level JSON fields, and trailing JSON instead of accepting a lossy or partial object silently
-- the static-actor store accepts interaction metadata only for currently owned definition kinds (`info`, `talk`, `quest_flag`, `warp`, `shop_preview`, `open_safebox`, `open_cube`); future content kinds must be added to the interaction definition catalog before static actors can reference them durably
+- the static-actor store accepts interaction metadata only for currently owned definition kinds (`info`, `talk`, `quest_flag`, `warp`, `shop_preview`, `open_safebox`, `open_cube`, `open_mall`); future content kinds must be added to the interaction definition catalog before static actors can reference them durably
 - loopback `POST` / `PUT` / `PATCH` `/local/interactions` decode the full owned `quest_flag` turn-in payload through the same `NormalizeDefinition` / `ValidDefinition` seam used by content-bundle import, so operator HTTP authoring can create the same reward/consume definitions that bundles already import; non-`quest_flag` kinds still reject those fields with `400`
 
 ## Interaction-focused QA visibility
@@ -63,7 +64,7 @@ The collection endpoint returns, per connected bootstrap player:
 - each actor's `interaction_kind`
 - each actor's `interaction_ref`
 - each actor's current runtime `dead` flag when the target actor is at the bootstrap combat `0`-HP floor
-- a compact resolved preview when the referenced definition currently resolves to a currently previewable kind (`info`, `talk`, `quest_flag`, `shop_preview`, `warp`, `open_safebox`, `open_cube`); compact previews trim surrounding whitespace and cap by Unicode rune boundaries so operator JSON never receives truncated invalid UTF-8
+- a compact resolved preview when the referenced definition currently resolves to a currently previewable kind (`info`, `talk`, `quest_flag`, `shop_preview`, `warp`, `open_safebox`, `open_cube`, `open_mall`); compact previews trim surrounding whitespace and cap by Unicode rune boundaries so operator JSON never receives truncated invalid UTF-8
 - a fail-closed `resolution_failure` marker when it does not
 
 For `quest_flag`, interaction-visibility previews are selected-character state-aware and use the same read-only compare-and-set evaluator as `/local/quest-state/transition-preview`: a transition that would apply previews the authored acknowledgement text, while a `current_value_mismatch` previews the same self-only mismatch text the live `INTERACT` path would emit (`Quest requirements are not met.`). Preview generation must not mutate the quest-state store.
@@ -114,7 +115,7 @@ Current rules:
 - import is full-replace for the authored bootstrap content currently loaded by `gamed`
 - import validates that every referenced interaction definition exists before mutating runtime state
 - import rejects non-canonical interaction refs before mutating runtime state, using the same `<namespace>:<name>` rule as the interaction-definition store and static-actor store
-- import also rejects static-actor interaction metadata whose `interaction_kind` is not one of the currently owned kinds (`info`, `talk`, `quest_flag`, `warp`, `shop_preview`, `open_safebox`, `open_cube`), even when the referenced key is otherwise canonical; this keeps future seams such as branching dialog kinds closed until their store/runtime contracts are actually frozen. The checked-in negative fixture `docs/examples/bootstrap-invalid-unsupported-interaction-kind-bundle.json` is the preferred `/local/content-bundle/validate` dry-run for that unsupported-kind reject without improvising JSON
+- import also rejects static-actor interaction metadata whose `interaction_kind` is not one of the currently owned kinds (`info`, `talk`, `quest_flag`, `warp`, `shop_preview`, `open_safebox`, `open_cube`, `open_mall`), even when the referenced key is otherwise canonical; this keeps future seams such as branching dialog kinds closed until their store/runtime contracts are actually frozen. The checked-in negative fixture `docs/examples/bootstrap-invalid-unsupported-interaction-kind-bundle.json` is the preferred `/local/content-bundle/validate` dry-run for that unsupported-kind reject without improvising JSON
 - import also rejects dangling `interaction_ref` values whose owned kind+ref is absent from the bundle `interaction_definitions`; the checked-in negative fixture `docs/examples/bootstrap-invalid-dangling-interaction-ref-bundle.json` is the preferred `/local/content-bundle/validate` dry-run for that reject without improvising JSON
 - import also rejects duplicate portable static-actor rows after canonical trimming, so a bundle cannot silently materialize the same authored actor twice; the checked-in negative fixture `docs/examples/bootstrap-invalid-duplicate-static-actor-bundle.json` is the preferred `/local/content-bundle/validate` dry-run for that reject without improvising JSON
 - import also rejects malformed per-kind definition payloads, including invalid `warp` destinations, invalid item templates, invalid `shop_preview` catalogs, non-canonical portable combat-profile identities, portable combat-profile snapshots that conflict with already-registered process-local profile defaults, and owned client-visible text/title fields that contain embedded NUL bytes; the checked-in negative fixture `docs/examples/bootstrap-invalid-info-embedded-nul-text-bundle.json` is the preferred `/local/content-bundle/validate` dry-run for an `info.text` JSON `\u0000` reject without improvising JSON

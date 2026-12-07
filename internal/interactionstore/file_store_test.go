@@ -865,6 +865,29 @@ func TestFileStoreRejectsInvalidOpenSafeboxDefinitions(t *testing.T) {
 	}
 }
 
+func TestOpenMallDefinitionValidation(t *testing.T) {
+	store := NewFileStore(filepath.Join(t.TempDir(), "interactions.json"))
+	valid := Definition{Kind: "open_mall", Ref: "npc:mall", Size: 3, QuestRef: "quest:first_steps", QuestFlag: "met_guide", QuestFrom: 1}
+	if err := store.Save(Snapshot{Definitions: []Definition{valid}}); err != nil {
+		t.Fatalf("save: %v", err)
+	}
+	got, err := store.Load()
+	if err != nil || !reflect.DeepEqual(got.Definitions, []Definition{valid}) {
+		t.Fatalf("round trip: %#v %v", got, err)
+	}
+	for _, invalid := range []Definition{
+		{Kind: "open_mall", Ref: "Bad"},
+		{Kind: "open_mall", Ref: "npc:mall", Size: 4},
+		{Kind: "open_mall", Ref: "npc:mall", Title: "wrong"},
+		{Kind: "open_mall", Ref: "npc:mall", QuestTo: 1},
+		{Kind: "open_mall", Ref: "npc:mall", RewardItemVnum: 1, RewardItemCount: 1},
+	} {
+		if err := store.Save(Snapshot{Definitions: []Definition{invalid}}); !errors.Is(err, ErrInvalidSnapshot) {
+			t.Fatalf("invalid %#v: %v", invalid, err)
+		}
+	}
+}
+
 func TestFileStoreSaveThenLoadOpenCubeDefinitions(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "state", "interaction-definitions.json")
 	store := NewFileStore(path)

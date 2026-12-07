@@ -446,6 +446,33 @@ func TestGameRuntimeExportContentBundleSummaryIncludesPortableCombatProfiles(t *
 	}
 }
 
+func TestGameRuntimeImportOpenMallValidatesBeforeMutation(t *testing.T) {
+	runtime, err := newGameRuntimeWithStoresAndTransferTriggers(config.Service{LegacyAddr: ":13000", PublicAddr: "127.0.0.1"}, loginticket.NewFileStore(t.TempDir()), nil, staticstore.NewMemoryStore(), interactionstore.NewMemoryStore(), nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	bundle := contentbundle.Bundle{StaticActors: []contentbundle.StaticActor{{Name: "Mall", MapIndex: 1, X: 1100, Y: 2100, RaceNum: 20001, InteractionKind: interactionstore.KindOpenMall, InteractionRef: "npc:mall"}}, InteractionDefinitions: []interactionstore.Definition{{Kind: interactionstore.KindOpenMall, Ref: "npc:mall", Size: 2}}}
+	if _, err := runtime.ImportContentBundle(bundle); err != nil {
+		t.Fatalf("import: %v", err)
+	}
+	before, err := runtime.ExportContentBundle()
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, bad := range []contentbundle.Bundle{
+		{StaticActors: bundle.StaticActors},
+		{StaticActors: bundle.StaticActors, InteractionDefinitions: []interactionstore.Definition{{Kind: interactionstore.KindOpenMall, Ref: "npc:mall", Size: 4}}},
+	} {
+		if _, err := runtime.ImportContentBundle(bad); !errors.Is(err, contentbundle.ErrInvalidBundle) {
+			t.Fatalf("invalid import: %v", err)
+		}
+		after, err := runtime.ExportContentBundle()
+		if err != nil || !reflect.DeepEqual(after, before) {
+			t.Fatalf("mutated after invalid import: %#v %v", after, err)
+		}
+	}
+}
+
 func TestGameRuntimeImportContentBundleReplacesRuntimeStateAndPersistsStores(t *testing.T) {
 	staticActorStore := staticstore.NewMemoryStore()
 	interactionStore := interactionstore.NewMemoryStore()

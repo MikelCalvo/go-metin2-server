@@ -53,6 +53,9 @@ Because of those constraints, the next honest NPC gameplay vertical here remains
 
 ## First owned service-style families
 
+### `open_mall` contract
+An already-visible NPC may resolve a canonical `open_mall` definition through the existing `INTERACT` request. The definition accepts optional text, size 1..3 (zero defaults to 1), and the usual non-mutating quest gate; other service and reward fields are invalid. After the ordinary selected-character, alive, visibility, range, cooldown and quest checks, reject an active exchange, merchant, safebox, cube, refine or player-shop shell without opening mall. Otherwise send optional info text followed by the same-socket `MALL_OPEN` and in-range durable `MALL_SET` frames used by `/open_mall`. An already open mall may be reopened with the authored size. No new client request, checkout, payment, money or password semantics are introduced; `/open_mall` remains unchanged. This is server-side protocol evidence, not real-client QA.
+
 The next owned NPC gameplay families are:
 
 ### 1. `warp`
@@ -146,7 +149,7 @@ Frozen target behavior:
 - matching `/safebox_password` against the durable effective password (bootstrap default `000000`, or an authored durable optional password) then opens the presentation through the owned open seam: set the same-socket busy flag, emit `GC::SAFEBOX_SIZE`, rematerialize durable same-account `SAFEBOX_SET` rows when present, and emit open-burst `SAFEBOX_MONEY_CHANGE`
 - slash `/open_safebox [1..3]` remains the no-password lab/debug harness and still opens immediately without challenging password
 - if a bootstrap merchant window is still open on the same socket when that warehouse `INTERACT` applies, the runtime prepends one self-only `GC::SHOP END` and clears the merchant context before the optional warehouse chat and `ShowMeSafeboxPassword` frames, matching the already-owned non-merchant interaction close rule
-- NPC mall open, accepted mall checkout, client `SAFEBOX_CHANGE_PASSWORD` packets, and TMP4 CG `SAFEBOX_MONEY` request header remain deferred; lab `/open_mall` already owns same-socket `GC::MALL_OPEN` plus in-range `MALL_SET` rematerialize without cash-shop purchase; durable same-account cell/money rematerialize, slash password/change-password/money helpers, check-in/out/move, reopen cooldown, open-anchor distance gate, and walk-away auto-close are already owned beside this NPC surface
+- NPC `open_mall` and lab `/open_mall` reuse the same `GC::MALL_OPEN` and in-range `MALL_SET` presentation; mall checkout is owned separately. Client `SAFEBOX_CHANGE_PASSWORD` packets and the TMP4 CG `SAFEBOX_MONEY` request header remain deferred; the warehouse helpers and durable storage behavior are separate.
 
 Current owned `open_safebox` failure semantics:
 - if an optional quest gate is present and the selected character's current flag value does not match `quest_from`, the player receives one self-only `CHAT_TYPE_INFO` message: `Quest requirements are not met.` and no password prompt / safebox presentation opens
@@ -164,7 +167,7 @@ Current owned `open_safebox` operator-summary semantics:
 - map import-preview deltas also carry `open_safebox_actor_count` and map-local `open_safebox_routes` rows
 - this makes exact actor-to-warehouse placement inspectable without fetching the full authored bundle or applying a candidate import
 
-This remains intentionally narrow on the NPC content surface: warehouse `INTERACT` only starts the password challenge; presentation open, durable rematerialize, and mutation helpers stay on the already-owned safebox seams, while mall / client change-password packets / TMP4 CG money request header stay deferred.
+This remains intentionally narrow on the NPC content surface: warehouse `INTERACT` only starts the password challenge; presentation open, durable rematerialize, and mutation helpers stay on the already-owned safebox seams. NPC mall open uses its separate mall presentation; client change-password packets and the TMP4 CG money request header remain deferred.
 
 ### 4. `open_cube`
 A visible static actor can act as a craftsman-style NPC that opens the already-owned bootstrap cube presentation path.
@@ -264,4 +267,4 @@ After the currently landed and later follow-up slices, the repository should be 
 - `shop_preview` now already resolves through `INTERACT` into the bootstrap merchant window open / buy / close flow built on the same structured catalog seam
 - `open_safebox` now already resolves through `INTERACT` into the bootstrap safebox password challenge, with matching `/safebox_password` opening the durable presentation used by check-in / check-out / move / money; composed PvE `Warehouse` now also deposits authored kill-reward gold on first open and rematerializes it after reconnect
 - `open_cube` now already resolves through `INTERACT` into the bootstrap cube open presentation (`cube open <npcVnum>`) used by the owned recipe-list / craft slash helpers; composed PvE `CubeMaster` now also proves non-mutating `/cube r_info` / `/cube r_info 0` on that window, then packet-buys authored cube materials from gated `Merchant` catalog slot `2` (`27002 x2` @ `20g`) after sword sell and consumes them through `/cube add` / `/cube make`; the dedicated NPC-service CubeMaster proof already packet-buys those same materials, consumes them through `/cube add` / `/cube make`, `/close_cube`s, and packet-uses the granted `27001` last stack
-- the project still avoids speculative dialog-window, quest-script, sell-back, NPC mall open, accepted mall checkout, and client change-password packet semantics until those underlying systems exist; lab `/open_mall` already owns the first same-socket mall open presentation
+- the project still avoids speculative dialog-window, quest-script and client change-password packet semantics; NPC and lab mall open share the existing presentation, with checkout owned separately and no cash-shop purchase.

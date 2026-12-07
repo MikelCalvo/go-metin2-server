@@ -3803,6 +3803,8 @@ func interactionDefinitionPreview(actorName string, definition interactionstore.
 		return openSafeboxPreview(definition)
 	case interactionstore.KindOpenCube:
 		return openCubePreview(definition)
+	case interactionstore.KindOpenMall:
+		return openMallPreview(definition)
 	default:
 		return ""
 	}
@@ -3831,9 +3833,19 @@ func interactionDefinitionCatalogPreview(definition interactionstore.Definition,
 		return openSafeboxPreview(definition)
 	case interactionstore.KindOpenCube:
 		return openCubePreview(definition)
+	case interactionstore.KindOpenMall:
+		return openMallPreview(definition)
 	default:
 		return ""
 	}
+}
+
+func openMallPreview(definition interactionstore.Definition) string {
+	summary := fmt.Sprintf("open_mall size %d", interactionstore.EffectiveOpenSafeboxSize(definition))
+	if text := strings.TrimSpace(definition.Text); text != "" {
+		return fmt.Sprintf("%s [%s]", text, summary)
+	}
+	return summary
 }
 
 func questFlagRewardPreview(text string, definition interactionstore.Definition, itemTemplatesByVnum map[uint32]itemcatalog.Template) string {
