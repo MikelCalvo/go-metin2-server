@@ -39,10 +39,16 @@ func TestCubeImportRejectsInvalidBeforeDatabase(t *testing.T) {
 	}
 	for name, payload := range cases {
 		t.Run(name, func(t *testing.T) {
-			var out, stderr bytes.Buffer
-			code := Run(cubeImportArgs(driver, "secret-dsn"), strings.NewReader(payload), &out, &stderr)
-			if code != exitError || out.Len() != 0 || strings.Contains(stderr.String(), "secret-do-not-log") || strings.Contains(stderr.String(), "secret-dsn") {
-				t.Fatalf("code=%d out=%q stderr=%q", code, out.String(), stderr.String())
+			for _, replace := range []bool{false, true} {
+				args := cubeImportArgs(driver, "secret-dsn")
+				if replace {
+					args = append(args, "--i-confirm-scoped-replace")
+				}
+				var out, stderr bytes.Buffer
+				code := Run(args, strings.NewReader(payload), &out, &stderr)
+				if code != exitError || out.Len() != 0 || strings.Contains(stderr.String(), "secret-do-not-log") || strings.Contains(stderr.String(), "secret-dsn") {
+					t.Fatalf("replace=%v code=%d out=%q stderr=%q", replace, code, out.String(), stderr.String())
+				}
 			}
 		})
 	}
@@ -61,7 +67,7 @@ func TestCubeImportPreflightAndInputSafety(t *testing.T) {
 		code int
 	}{
 		{"driver", cubeImportArgs("not_linked_cube_test", "secret-dsn"), "database driver is unavailable", exitError},
-		{"replace", append(cubeImportArgs(driver, "secret-dsn"), "--i-confirm-scoped-replace"), "--i-confirm-scoped-replace", exitUsage},
+		{"replace without import confirmation", append(cubeImportArgs(driver, "secret-dsn")[:9], "--i-confirm-scoped-replace"), "--i-confirm-sql-import", exitUsage},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			var out, stderr bytes.Buffer

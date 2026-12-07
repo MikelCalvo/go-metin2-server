@@ -107,11 +107,15 @@ remain unchanged except for the explicit offline import described below.
 
 `import-export --kind cube-recipe-state` accepts raw or quarantined 0031
 exports with the same bounded input and contiguous-position quarantine rules.
-It requires SQL import confirmation and a linked driver, then performs only
-the existing transactional insert-only import against an applied 0031 ledger.
-Scoped replace is rejected. Success emits metadata only; failures must not
-expose recipe data, SQL or DSNs. Import-result status, tree and drill sets stay
-closed; no daemon wiring, production driver or automatic import is added.
+It requires `--driver`, `--dsn`, `--i-confirm-sql-import` and an applied 0031
+ledger. Insert-only is the default; duplicate keys roll back. Explicitly adding
+`--i-confirm-scoped-replace` deletes children and parents only for the export's
+quarantined NPC scope, then inserts canonical rows in the same transaction.
+Unlisted NPCs remain untouched; an explicit scoped NPC without rows wipes that
+NPC, while an empty scope changes nothing. Failures roll back the scope.
+Success emits metadata only; failures must not expose recipe data, SQL or DSNs.
+Import-result status, tree and drill sets stay closed; no daemon wiring,
+production driver or automatic import is added.
 
 ## Verification
 
