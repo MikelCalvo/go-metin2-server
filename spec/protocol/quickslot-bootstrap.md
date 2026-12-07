@@ -198,4 +198,4 @@ Implemented now:
 Not implemented yet:
 
 - automatic item quickslot deletion after item timeout, destruction, mall checkout/removal, belt relocate/removal, or other item-removal paths outside the currently owned removal set
-- automatic item quickslot synchronization for belt inventory cells beyond the current carried inventory bootstrap range; same-window belt `ITEM_MOVE` relocates belt cells through `ITEM_DEL` / `ITEM_SET` without rewriting carried-inventory item quickslots
+- automatic item quickslot synchronization for belt inventory cells beyond the current carried inventory bootstrap range; same-window belt `ITEM_MOVE` relocates or partially splits belt cells without rewriting carried-inventory item quickslots

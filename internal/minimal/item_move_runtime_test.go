@@ -3859,6 +3859,94 @@ func TestGameRuntimeItemMoveEquipSaveFailureRollsBackLiveMutation(t *testing.T) 
 	}
 }
 
+func TestGameRuntimeBeltItemMovePartialSplit(t *testing.T) {
+	ticketStore := loginticket.NewFileStore(t.TempDir())
+	accounts := accountstore.NewFileStore(t.TempDir())
+	owner := peerVisibilityCharacter("BeltSplit", 0x01030be4, 0x02040be4, 1100, 2100, 0, 101, 201)
+	owner.Inventory = []inventory.ItemInstance{{ID: 4000, Vnum: 27001, Count: 2, Slot: 5}}
+	owner.Quickslots = []loginticket.Quickslot{{Position: 2, Type: quickslotproto.TypeItem, Slot: 5}, {Position: 3, Type: quickslotproto.TypeSkill, Slot: 3}}
+	login := "belt-split"
+	issuePeerTicket(t, ticketStore, login, 0x70707be4, owner)
+	if err := accounts.Save(accountstore.Account{Login: login, Empire: owner.Empire, Characters: cloneCharacters([]loginticket.Character{owner})}); err != nil {
+		t.Fatal(err)
+	}
+	itemStore := newItemTemplateStore(t, []itemcatalog.Template{{Vnum: 27001, Name: "Potion", Stackable: true, MaxCount: 200}})
+	runtime, err := newGameRuntimeWithStoresAndTransferTriggersAndItemStore(config.Service{LegacyAddr: ":13000", PublicAddr: "127.0.0.1"}, ticketStore, accounts, nil, nil, itemStore, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	sockets := inventory.SocketValues{7, 0, 9}
+	attributes := inventory.AttributeValues{{Type: 1, Value: 25}}
+	runtime.SeedBeltCellsForTest(login, owner.ID, map[uint8]inventory.ItemInstance{0: {ID: 2907, Vnum: 27001, Count: 5, Slot: 0, Sockets: &sockets, Attributes: &attributes}, 1: {ID: 4500, Vnum: 27001, Count: 1, Slot: 1}})
+	flow, _ := enterGameWithLoginTicket(t, runtime.SessionFactory(), login, 0x70707be4)
+	defer closeSessionFlow(t, flow)
+	move := func(to uint16, count uint8) [][]byte {
+		out, err := flow.HandleClientFrame(decodeSingleFrame(t, itemproto.EncodeClientMove(itemproto.ClientMovePacket{Source: itemproto.BeltPosition(0), Destination: itemproto.BeltPosition(to), Count: count})))
+		if err != nil {
+			t.Fatal(err)
+		}
+		return out
+	}
+	if out := move(3, 2); len(out) != 0 {
+		t.Fatalf("closed belt: %d frames", len(out))
+	}
+	_, err = flow.HandleClientFrame(decodeSingleFrame(t, chatproto.EncodeClientChat(chatproto.ClientChatPacket{Type: chatproto.ChatTypeTalking, Message: "/open_belt"})))
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, tc := range []struct {
+		to    uint16
+		count uint8
+	}{{1, 2}, {3, 6}} {
+		if out := move(tc.to, tc.count); len(out) != 0 {
+			t.Fatalf("invalid move %+v: %d frames", tc, len(out))
+		}
+	}
+	out := move(3, 2)
+	if len(out) != 2 {
+		t.Fatalf("split: got %d frames", len(out))
+	}
+	for i, want := range []struct {
+		slot  uint16
+		count uint8
+	}{{0, 3}, {3, 2}} {
+		got, err := itemproto.DecodeSet(decodeSingleFrame(t, out[i]))
+		if err != nil || got.Position != itemproto.BeltPosition(want.slot) || got.Count != want.count || got.Vnum != 27001 {
+			t.Fatalf("frame %d: %+v, %v", i, got, err)
+		}
+	}
+	cells := runtime.beltCellsForCharacter(login, owner.ID)
+	if len(cells) != 3 || cells[0].ID != 2907 || cells[0].Count != 3 || cells[3].ID != 4501 || cells[3].Count != 2 || cells[3].Slot != 3 {
+		t.Fatalf("split identities: %+v", cells)
+	}
+	if cells[0].Sockets == nil || cells[3].Sockets == nil || *cells[0].Sockets != sockets || *cells[3].Sockets != sockets || cells[0].Attributes == nil || cells[3].Attributes == nil || *cells[0].Attributes != attributes || *cells[3].Attributes != attributes {
+		t.Fatalf("split presence: %+v", cells)
+	}
+	*cells[3].Sockets = inventory.SocketValues{}
+	*cells[3].Attributes = inventory.AttributeValues{}
+	if *cells[0].Sockets != sockets || *cells[0].Attributes != attributes || *runtime.beltCellsForCharacter(login, owner.ID)[3].Sockets != sockets {
+		t.Fatal("split presence aliases another cell or stored snapshot")
+	}
+	assertExchangeAccountUnchanged(t, accounts, login, owner, "belt split")
+	assertExchangeLiveStateUnchanged(t, runtime, owner, "belt split")
+	if queued := flushServerFrames(t, flow); len(queued) != 0 {
+		t.Fatalf("queued frames: %d", len(queued))
+	}
+	reopen, err := flow.HandleClientFrame(decodeSingleFrame(t, chatproto.EncodeClientChat(chatproto.ClientChatPacket{Type: chatproto.ChatTypeTalking, Message: "/open_belt"})))
+	if err != nil || len(reopen) != 3 {
+		t.Fatalf("reopen: %d frames, %v", len(reopen), err)
+	}
+	for i, want := range []struct {
+		slot  uint16
+		count uint8
+	}{{0, 3}, {1, 1}, {3, 2}} {
+		got, err := itemproto.DecodeSet(decodeSingleFrame(t, reopen[i]))
+		if err != nil || got.Position != itemproto.BeltPosition(want.slot) || got.Count != want.count {
+			t.Fatalf("reopen %d: %+v, %v", i, got, err)
+		}
+	}
+}
+
 func TestGameRuntimeBeltItemMoveWhileOpenRelocatesWholeStack(t *testing.T) {
 	ticketStore := loginticket.NewFileStore(t.TempDir())
 	accounts := accountstore.NewFileStore(t.TempDir())
@@ -4116,6 +4204,13 @@ func TestGameRuntimeBeltItemMoveFailsClosedAtDeathFloorWithoutMutation(t *testin
 	}
 
 	drivePracticeMobOwnerToBootstrapHPFloor(t, flow, owner, targetVID)
+
+	partialOut, err := flow.HandleClientFrame(decodeSingleFrame(t, itemproto.EncodeClientMove(itemproto.ClientMovePacket{
+		Source: itemproto.BeltPosition(0), Destination: itemproto.BeltPosition(3), Count: 1,
+	})))
+	if err != nil || len(partialOut) != 0 {
+		t.Fatalf("post-floor partial belt split: %d frames, %v", len(partialOut), err)
+	}
 
 	out, err := flow.HandleClientFrame(decodeSingleFrame(t, itemproto.EncodeClientMove(itemproto.ClientMovePacket{
 		Source:      itemproto.BeltPosition(0),
