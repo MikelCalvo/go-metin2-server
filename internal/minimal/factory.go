@@ -3019,7 +3019,7 @@ func (r *gameRuntime) flushDueSpawnGroupHomewardSteps() {
 		return
 	}
 	for _, entityID := range r.dueSpawnGroupHomewardStepIDs() {
-		step, ok := r.stepSpawnGroupHomeward(entityID, r.effectiveSpawnGroupMaxStep(entityID), true)
+		step, ok := r.stepSpawnGroupHomeward(entityID, r.effectiveSpawnGroupMaxStep(entityID), true, false)
 		if !ok {
 			if r.spawnGroupHomewardStepStillEligible(entityID) {
 				r.scheduleSpawnGroupHomewardStep(entityID)
@@ -3044,10 +3044,10 @@ func (r *gameRuntime) StepSpawnGroupHomeward(entityID uint64, maxStep int32) (Sp
 	if maxStep <= 0 {
 		maxStep = r.effectiveSpawnGroupMaxStep(entityID)
 	}
-	return r.stepSpawnGroupHomeward(entityID, maxStep, true)
+	return r.stepSpawnGroupHomeward(entityID, maxStep, true, true)
 }
 
-func (r *gameRuntime) stepSpawnGroupHomeward(entityID uint64, maxStep int32, reschedule bool) (SpawnGroupReturnStepSnapshot, bool) {
+func (r *gameRuntime) stepSpawnGroupHomeward(entityID uint64, maxStep int32, reschedule, operator bool) (SpawnGroupReturnStepSnapshot, bool) {
 	if r == nil || r.sharedWorld == nil || entityID == 0 || maxStep <= 0 {
 		return SpawnGroupReturnStepSnapshot{}, false
 	}
@@ -3103,7 +3103,11 @@ func (r *gameRuntime) stepSpawnGroupHomeward(entityID uint64, maxStep int32, res
 		_ = r.persistStaticActorSnapshot(current)
 		return SpawnGroupReturnStepSnapshot{}, false
 	}
-	r.queueSpawnGroupHomewardChangeSpeed(speedDeliveries)
+	if operator {
+		r.enqueueDeferredSpawnGroupChangeSpeed(speedDeliveries)
+	} else {
+		r.queueSpawnGroupHomewardChangeSpeed(speedDeliveries)
+	}
 	if stepped.Step.Complete || stepped.Actor.SpawnLeash == nil || stepped.Actor.SpawnLeash.Status != worldruntime.SpawnLeashStatusWithinRadius || !r.spawnGroupHomewardStepStillEligible(entityID) {
 		r.clearSpawnGroupHomewardStep(entityID)
 	} else if reschedule {

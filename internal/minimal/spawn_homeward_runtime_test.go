@@ -194,3 +194,121 @@ func TestGameRuntimeFlushServerFramesEmitsChangeSpeedOnDueSpawnGroupHomewardStep
 		t.Fatalf("expected homeward-step CHANGE_SPEED to keep entity %d unengaged", group.EntityID)
 	}
 }
+
+// Operator steps must queue the companion without waiting for a later flush.
+func TestGameRuntimeOperatorHomewardQueuesChangeSpeedWithMove(t *testing.T) {
+	store := loginticket.NewFileStore(t.TempDir())
+	viewers := []struct {
+		name string
+		x    int32
+		hp   int32
+	}{
+		{"OpSpeedRetained", 1850, 50},
+		{"OpSpeedOld", 2050, 50},
+		{"OpSpeedNew", 1650, 50},
+		{"OpSpeedDead", 1850, 0},
+	}
+	for i, v := range viewers {
+		character := peerVisibilityCharacter(v.name, uint32(0x11110000+i), uint32(0x22220000+i), v.x, 2800, 0, 101, 201)
+		character.MapIndex = 42
+		character.Points[bootstrapPlayerPointValueIndex] = v.hp
+		issuePeerTicket(t, store, v.name, uint32(0x33330000+i), character)
+	}
+	runtime, err := newGameRuntimeWithAccountStoreAndContentStores(
+		config.Service{LegacyAddr: ":13000", PublicAddr: "127.0.0.1", VisibilityMode: "radius", VisibilityRadius: 200, VisibilitySectorSize: 100},
+		store, nil, staticstore.NewMemoryStore(), interactionstore.NewMemoryStore(),
+	)
+	if err != nil {
+		t.Fatal(err)
+	}
+	runtime.now = func() time.Time { return time.Unix(1700005200, 0) }
+	const profile = "practice_operator_homeward_speed_wolf"
+	t.Cleanup(func() { worldruntime.UnregisterStaticActorCombatProfileForTest(profile) })
+	_, err = runtime.ImportContentBundle(contentbundle.Bundle{
+		SpawnGroups: []contentbundle.SpawnGroup{{
+			Ref: "practice.operator_homeward_speed", Name: "OpSpeedMob", MapIndex: 42, X: 1700, Y: 2800,
+			RaceNum: 20350, CombatProfile: profile,
+		}},
+		CombatProfiles: []worldruntime.StaticActorCombatProfileSnapshot{{
+			Profile: profile, MaxHP: 24, AttackValue: 8, DefenseValue: 2,
+			RespawnDelayMs: 1500, AggroRadius: 1, LeashRadius: 400,
+		}},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	group, ok := runtime.SpawnGroupByRef("practice.operator_homeward_speed")
+	if !ok {
+		t.Fatal("missing spawn group")
+	}
+	if _, ok := runtime.UpdateStaticActor(group.EntityID, "OpSpeedMob", 42, 1900, 2800, 20350); !ok {
+		t.Fatal("displace failed")
+	}
+	flows := make([]*queuedSessionFlow, len(viewers))
+	for i, v := range viewers {
+		flow, _ := enterGameWithLoginTicket(t, runtime.SessionFactory(), v.name, uint32(0x33330000+i))
+		defer closeSessionFlow(t, flow)
+		flushServerFrames(t, flow)
+		var valid bool
+		flows[i], valid = flow.(*queuedSessionFlow)
+		if !valid {
+			t.Fatal("expected queued session")
+		}
+	}
+	for _, flow := range flows {
+		flow.pending.flush()
+	}
+	if _, ok := runtime.StepSpawnGroupHomeward(group.EntityID, 100); !ok {
+		t.Fatal("operator step failed")
+	}
+	retained := flows[0].pending.flush()
+	if len(retained) != 2 {
+		t.Fatalf("expected MOVE and speed already queued, got %d frames", len(retained))
+	}
+	move, err := movep.DecodeMoveAck(decodeSingleFrame(t, retained[0]))
+	if err != nil || move.VID != uint32(group.EntityID) || move.X != 1800 || move.Y != 2800 {
+		t.Fatalf("unexpected MOVE: %+v, %v", move, err)
+	}
+	speed, err := worldproto.DecodeChangeSpeed(decodeSingleFrame(t, retained[1]))
+	if err != nil || speed.VID != uint32(group.EntityID) || speed.MovingSpeed != 150 {
+		t.Fatalf("unexpected speed: %+v, %v", speed, err)
+	}
+	old := flows[1].pending.flush()
+	if len(old) != 1 {
+		t.Fatalf("old viewer: expected delete only, got %d", len(old))
+	}
+	if del, err := worldproto.DecodeCharacterDeleteNotice(decodeSingleFrame(t, old[0])); err != nil || del.VID != uint32(group.EntityID) {
+		t.Fatalf("old viewer delete: %+v, %v", del, err)
+	}
+	added := flows[2].pending.flush()
+	if len(added) != 3 {
+		t.Fatalf("new viewer: expected bootstrap only, got %d", len(added))
+	}
+	if add, err := worldproto.DecodeCharacterAdd(decodeSingleFrame(t, added[0])); err != nil || add.VID != uint32(group.EntityID) {
+		t.Fatalf("new viewer add: %+v, %v", add, err)
+	}
+	for _, raw := range added {
+		if _, err := worldproto.DecodeChangeSpeed(decodeSingleFrame(t, raw)); err == nil {
+			t.Fatal("new viewer got speed companion")
+		}
+	}
+	if got := flows[3].pending.flush(); len(got) != 0 {
+		t.Fatalf("dead viewer got %d frames", len(got))
+	}
+	if _, ok := runtime.StepSpawnGroupHomeward(group.EntityID, 100); !ok {
+		t.Fatal("second operator step failed")
+	}
+	if _, ok := runtime.StepSpawnGroupHomeward(group.EntityID, 100); ok {
+		t.Fatal("at-home step accepted")
+	}
+	second := flows[0].pending.flush()
+	if len(second) != 2 {
+		t.Fatalf("expected second MOVE and one companion, got %d", len(second))
+	}
+	if speed, err := worldproto.DecodeChangeSpeed(decodeSingleFrame(t, second[1])); err != nil || speed.VID != uint32(group.EntityID) || speed.MovingSpeed != 150 {
+		t.Fatalf("second speed: %+v, %v", speed, err)
+	}
+	if got := flushServerFrames(t, flows[0]); len(got) != 0 {
+		t.Fatalf("unexpected deferred duplicate: %d frames", len(got))
+	}
+}

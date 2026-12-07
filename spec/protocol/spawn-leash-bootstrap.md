@@ -539,7 +539,7 @@ Contract (now GREEN):
 - scope: `gamed` local/operator tooling only; loopback callers only; no request body
 - omitted `max_step` uses the actor's effective profile step (`EffectiveStaticActorSpawnMaxStep`, bootstrap `100`); non-positive or malformed `max_step` and malformed entity IDs return `400` before the callback
 - non-loopback callers return `403`; wrong methods return `405`; missing, non-spawn, dead, `return_required`, engaged, or otherwise unplannable actors return `404` and do not move
-- on success for a live unengaged same-map `within_radius` actor, plan one homeward step with `PlanStaticActorSpawnLeashHomewardStep`, persist the stepped position before mutating runtime, fan retained-viewer same-map `MOVE` (remove/add stay on delete/bootstrap), keep the actor unengaged, and return `{actor,step}`
+- on success for a live unengaged same-map `within_radius` actor, plan one homeward step with `PlanStaticActorSpawnLeashHomewardStep`, persist the stepped position before mutating runtime, queue retained-viewer same-map `MOVE` and one existing homeward `CHANGE_SPEED(actor_vid, moving_speed=150)` companion (remove/add stay on delete/bootstrap), keep the actor unengaged, and return `{actor,step}`; zero-HP viewers stay skipped
 - if that manual step leaves the actor still eligible `within_radius`, refresh the pending automatic homeward deadline from the manual step time so the older pre-manual deadline cannot fire immediately; landing on authored home / `at_home` clears the deadline
 - an already-`at_home` actor is not eligible for this within-radius step (`404`); the existing internal planner's complete no-op does not persist or queue frames
 - automatic pending-frame homeward, return-step, and return-home stay on their already-owned paths
