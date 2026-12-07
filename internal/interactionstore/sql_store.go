@@ -194,7 +194,7 @@ func validateSQLSnapshot(snapshot Snapshot) error {
 			return fmt.Errorf("%w: interaction kind or tabs not representable by tip-0013", ErrInvalidSnapshot)
 		}
 		for _, entry := range d.Catalog {
-			if entry.Stock != nil {
+			if entry.Stock != nil || entry.RestockDelaySeconds != nil {
 				return fmt.Errorf("%w: merchant stock not representable by tip-0013", ErrInvalidSnapshot)
 			}
 		}

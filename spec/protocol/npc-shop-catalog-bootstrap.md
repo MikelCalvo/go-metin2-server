@@ -62,6 +62,7 @@ Catalog entry fields:
 - `price` — non-zero gold price for the entry; it must fit the current `GC::SHOP START` catalog-entry price carrier (`uint32`)
 - `count` — non-zero quantity previewed/sold by one future buy action; it must fit the current `GC::SHOP START` catalog-entry count carrier (`uint8`)
 - `stock` — optional positive `uint32` number of entry purchases, independent of `count`. Omission means unlimited; zero, null, negative and overflow are invalid. At most one entry may opt in, only in a flat catalog. SQL tip-0013 cannot represent this field and must reject it.
+- `restock_delay_seconds` — optional positive `uint32` seconds, permitted only alongside `stock`; null, zero, negative and overflow are invalid. Omission disables restocking. SQL tip-0013 cannot represent it.
 
 ## Validation rules
 

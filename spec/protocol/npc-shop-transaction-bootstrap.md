@@ -31,11 +31,13 @@ This slice does **not** yet apply to:
 - safebox / mall / storage
 - multi-tab transaction addressing or drag-drop basket semantics; a later narrow seam below now owns presentation-only `START_EX` for authored gold tabs
 - quest-scripted merchant branching
-- restock timers, durable or cross-process merchant stock
+- durable or cross-process merchant stock
 
 ## Finite merchant stock contract
 
-One flat catalog entry may opt into finite `stock`. The runtime shares its process-local remaining entry-purchase count by definition identity and slot across sessions and actors. A successful BUY consumes one only after the selected-character write commits; all failures, including failed persistence, leave stock unchanged. Stale reclaimed sessions cannot buy finite stock. Omitted stock retains the existing unlimited path. Restart resets stock; no restock or cross-process coordination is claimed. Definition changes require a process restart to reset an already initialized stock count.
+One flat catalog entry may opt into finite `stock`. The runtime shares its process-local remaining entry-purchase count by definition identity and slot across sessions and actors. A successful BUY consumes one only after the selected-character write commits; failures, including failed persistence, never consume stock. A due deadline can replenish independently of whether that BUY succeeds. Stale reclaimed sessions cannot buy finite stock. Omitted stock retains the existing unlimited path. Definition changes require a process restart to reset an already initialized stock count.
+
+Optional `restock_delay_seconds` applies only to a finite row. When a committed purchase exhausts the row, the server records a process-local deadline at commit time plus the authored delay. On a subsequent BUY of that row at or after the deadline, under the same stock lock, the server restores the authored stock once and clears the deadline before processing the buy; no background timer or repeated catch-up replenishments are run. A new deadline is created only when a later successful purchase exhausts it again. Before the deadline the exhausted row remains unavailable. Reopening does not reset stock or the deadline, and all sessions of this runtime share them. Restart discards both remaining stock and deadline and initializes the row at full stock. There is no durable scheduling or cross-process coordination.
 
 The open shop snapshot remains the authored catalog, not a live stock display. No NPC `UPDATE_ITEM` is emitted: coherent refresh of all open viewers and newly opened snapshots is a follow-on. Exhaustion silently rejects without gold or inventory mutation; no sold-out wire semantics are inferred. Multi-tab transactions remain unsupported.
 

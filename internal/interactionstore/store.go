@@ -66,12 +66,13 @@ var (
 )
 
 type MerchantCatalogEntry struct {
-	Tab      uint8   `json:"tab,omitempty"`
-	Slot     uint16  `json:"slot"`
-	ItemVnum uint32  `json:"item_vnum"`
-	Price    uint64  `json:"price"`
-	Count    uint16  `json:"count"`
-	Stock    *uint32 `json:"stock,omitempty"`
+	Tab                 uint8   `json:"tab,omitempty"`
+	Slot                uint16  `json:"slot"`
+	ItemVnum            uint32  `json:"item_vnum"`
+	Price               uint64  `json:"price"`
+	Count               uint16  `json:"count"`
+	Stock               *uint32 `json:"stock,omitempty"`
+	RestockDelaySeconds *uint32 `json:"restock_delay_seconds,omitempty"`
 }
 
 func (entry *MerchantCatalogEntry) UnmarshalJSON(data []byte) error {
@@ -81,8 +82,8 @@ func (entry *MerchantCatalogEntry) UnmarshalJSON(data []byte) error {
 		return err
 	}
 	for key, raw := range fields {
-		if strings.EqualFold(key, "stock") && bytes.Equal(bytes.TrimSpace(raw), []byte("null")) {
-			return errors.New("stock cannot be null")
+		if (strings.EqualFold(key, "stock") || strings.EqualFold(key, "restock_delay_seconds")) && bytes.Equal(bytes.TrimSpace(raw), []byte("null")) {
+			return errors.New("stock and restock delay cannot be null")
 		}
 	}
 	var value plain
@@ -396,6 +397,9 @@ func validMerchantCatalog(catalog []MerchantCatalogEntry) bool {
 	}
 	stockEntries := 0
 	for i, entry := range catalog {
+		if entry.RestockDelaySeconds != nil && (entry.Stock == nil || *entry.RestockDelaySeconds == 0) {
+			return false
+		}
 		if entry.Stock != nil {
 			stockEntries++
 			if *entry.Stock == 0 || stockEntries > 1 {
@@ -423,7 +427,7 @@ func validMerchantCatalogTabs(tabs []MerchantCatalogTab, catalog []MerchantCatal
 	}
 	var nextSlots [ShopPreviewTabMax]uint16
 	for _, entry := range catalog {
-		if entry.Stock != nil {
+		if entry.Stock != nil || entry.RestockDelaySeconds != nil {
 			return false
 		}
 		if int(entry.Tab) >= len(tabs) || entry.Slot != nextSlots[entry.Tab] || entry.Slot >= 40 {
@@ -471,6 +475,10 @@ func cloneCatalog(catalog []MerchantCatalogEntry) []MerchantCatalogEntry {
 		if cloned[i].Stock != nil {
 			stock := *cloned[i].Stock
 			cloned[i].Stock = &stock
+		}
+		if cloned[i].RestockDelaySeconds != nil {
+			delay := *cloned[i].RestockDelaySeconds
+			cloned[i].RestockDelaySeconds = &delay
 		}
 	}
 	return cloned

@@ -636,7 +636,7 @@ type gameRuntime struct {
 	interactionDefinitionMu sync.RWMutex
 	interactionDefinitions  map[string]interactionstore.Definition
 	merchantStockMu         sync.Mutex
-	merchantStock           map[merchantStockKey]uint32
+	merchantStock           map[merchantStockKey]merchantStockState
 	questFlagGraphs         []contentbundle.QuestFlagGraph
 	weightedDropMu          sync.RWMutex
 	weightedDropEntries     map[string][]contentbundle.DropTableEntry
@@ -660,6 +660,11 @@ type gameRuntime struct {
 type merchantStockKey struct {
 	ref  string
 	slot uint16
+}
+
+type merchantStockState struct {
+	remaining uint32
+	deadline  time.Time
 }
 
 type spawnGroupChaseChangeSpeedDelivery struct {
@@ -6702,14 +6707,18 @@ func newGameRuntimeWithOptionalGroundSQL(cfg config.Service, store loginticket.S
 				defer runtime.merchantStockMu.Unlock()
 				stockKey = merchantStockKey{ref: activeMerchantBuy.Definition.Ref, slot: catalogSlot}
 				if runtime.merchantStock == nil {
-					runtime.merchantStock = make(map[merchantStockKey]uint32)
+					runtime.merchantStock = make(map[merchantStockKey]merchantStockState)
 				}
-				remaining, exists := runtime.merchantStock[stockKey]
+				state, exists := runtime.merchantStock[stockKey]
 				if !exists {
-					remaining = *entry.Stock
-					runtime.merchantStock[stockKey] = remaining
+					state.remaining = *entry.Stock
 				}
-				if remaining == 0 {
+				if state.remaining == 0 && !state.deadline.IsZero() && !runtime.now().Before(state.deadline) {
+					state.remaining = *entry.Stock
+					state.deadline = time.Time{}
+				}
+				runtime.merchantStock[stockKey] = state
+				if state.remaining == 0 {
 					return nil, false
 				}
 			}
@@ -6755,7 +6764,12 @@ func newGameRuntimeWithOptionalGroundSQL(cfg config.Service, store loginticket.S
 				if !itemMutationPersisted {
 					return nil, false
 				}
-				runtime.merchantStock[stockKey]--
+				state := runtime.merchantStock[stockKey]
+				state.remaining--
+				if state.remaining == 0 && entry.RestockDelaySeconds != nil {
+					state.deadline = runtime.now().Add(time.Duration(*entry.RestockDelaySeconds) * time.Second)
+				}
+				runtime.merchantStock[stockKey] = state
 			}
 			frames = prependExchangeCloseFrame(frames)
 			return frames, true
