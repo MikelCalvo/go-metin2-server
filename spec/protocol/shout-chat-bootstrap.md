@@ -31,6 +31,24 @@ The current bootstrap runtime behavior is:
 6. if player A is still connected and still belongs to the same empire but has already reached the currently owned retaliation-driven `0`-HP floor, queued shout delivery is skipped instead while player B still keeps the normal self echo
 7. peers in other empires do not receive that delivery
 
+## Planned optional per-session cooldown (not implemented)
+
+This section freezes the contract for a follow-up implementation. It does not
+change current shout behavior or add a runtime setting in this revision.
+
+- The cooldown must apply only when an explicit, project-owned duration is
+  configured. Without a configured duration it must remain disabled, with no
+  default cadence. The configuration interface, value format, and handling of
+  invalid configuration are not frozen here.
+- With a duration configured, the first valid shout of a live session must be
+  allowed. A subsequent valid shout before the duration elapses from the last
+  allowed shout must produce neither sender echo nor peer frames. A shout at
+  the exact boundary must be allowed. Suppressed or invalid messages must not
+  extend the window.
+- The window must belong to the live session and must not survive reconnect.
+  The implementation must leave other chat kinds and the existing empire scope
+  unchanged. Global rate limits, moderation, bans and persistence are out of scope.
+
 ## Bootstrap simplification
 
 This slice now uses empire as its first real shout scope boundary.
@@ -51,5 +69,5 @@ This slice freezes:
 It does not yet freeze:
 - real shout range rules beyond the current empire boundary
 - channel or map scoping
-- shout cooldowns or anti-spam rules
+- broader anti-spam rules beyond the planned cooldown contract
 - operator/notice distinctions
