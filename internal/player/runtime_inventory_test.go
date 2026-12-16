@@ -2098,6 +2098,28 @@ func TestRuntimeUseItemOnItemRejectsZeroCountStacksWithoutMutatingState(t *testi
 	}
 }
 
+func TestRuntimeInventorySplitReservedIDFloor(t *testing.T) {
+	for _, tc := range []struct {
+		name   string
+		floor  uint64
+		wantID uint64
+		ok     bool
+	}{{"belt higher", 5000, 5001, true}, {"overflow", ^uint64(0), 0, false}} {
+		t.Run(tc.name, func(t *testing.T) {
+			persisted := inventoryRuntimeCharacterFixture()
+			runtime := NewRuntime(persisted, SessionLink{Login: "peer-two", CharacterIndex: 1})
+			before := runtime.LiveInventory()
+			result, ok := runtime.MoveInventoryItemCountBoundedWithReservedIDFloor(5, 6, 2, 200, tc.floor)
+			if ok != tc.ok || (ok && result.ToItem.ID != tc.wantID) {
+				t.Fatalf("result %+v ok=%v", result, ok)
+			}
+			if !ok && !reflect.DeepEqual(runtime.LiveInventory(), before) {
+				t.Fatal("failed allocation mutated inventory")
+			}
+		})
+	}
+}
+
 func TestRuntimeMoveInventoryItemCountSplitsPartialStackIntoEmptySlot(t *testing.T) {
 	persisted := inventoryRuntimeCharacterFixture()
 	runtime := NewRuntime(persisted, SessionLink{Login: "peer-two", CharacterIndex: 1})
