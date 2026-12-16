@@ -8670,6 +8670,7 @@ func TestSharedWorldRegistryStaticActorCombatStateSnapshotRestoresSessionTargets
 	registry.staticActorDeathReward[uint64(targetVID)] = worldruntime.StaticActorDeathReward{Experience: 12, Gold: 34, DropVnums: []uint32{27001}}
 	registry.nextStaticActorCombatSnapshotID = 100
 	registry.setSessionCombatTargetLocked(subjectEntityID, targetVID)
+	registry.sessionCombatMarkers = map[uint64]uint32{subjectEntityID: targetVID}
 	registry.sessionCombatRetaliations[subjectEntityID] = combatRetaliationTimer{TargetVID: targetVID, SnapshotVersion: 99, ReadyAt: readyAt}
 
 	snapshot := registry.captureStaticActorCombatStateLocked()
@@ -8678,12 +8679,16 @@ func TestSharedWorldRegistryStaticActorCombatStateSnapshotRestoresSessionTargets
 	delete(registry.staticActorCombatEngagedBy, uint64(targetVID))
 	delete(registry.staticActorDeathReward, uint64(targetVID))
 	delete(registry.sessionCombatTargets, subjectEntityID)
+	delete(registry.sessionCombatMarkers, subjectEntityID)
 	delete(registry.sessionCombatRetaliations, subjectEntityID)
 	registry.nextStaticActorCombatSnapshotID = 1
 
 	registry.restoreStaticActorCombatStateLocked(snapshot)
 	if got := registry.sessionCombatTargets[subjectEntityID]; got != targetVID {
 		t.Fatalf("expected restored session combat target %d, got %d", targetVID, got)
+	}
+	if got := registry.sessionCombatMarkers[subjectEntityID]; got != targetVID {
+		t.Fatalf("expected restored session marker %d, got %d", targetVID, got)
 	}
 	timer, ok := registry.sessionCombatRetaliations[subjectEntityID]
 	if !ok || timer.TargetVID != targetVID || timer.SnapshotVersion != 99 || !timer.ReadyAt.Equal(readyAt) {
@@ -55887,9 +55892,10 @@ func TestGameSessionFlowStaticActorCombatTargetClearsWhenSelectedDummyIsRemoved(
 	}
 
 	queued := flushServerFrames(t, flow)
-	if len(queued) != 2 {
-		t.Fatalf("expected selected training-dummy removal to queue delete plus clear-target frames, got %d", len(queued))
+	if len(queued) != 3 {
+		t.Fatalf("expected actor delete, clear-target and marker delete after selected removal, got %d", len(queued))
 	}
+	assertSelfOnlyTargetDelete(t, queued[2:], int32(targetVID))
 	actorDelete, err := worldproto.DecodeCharacterDeleteNotice(decodeSingleFrame(t, queued[0]))
 	if err != nil {
 		t.Fatalf("decode queued static actor delete after selected-dummy removal: %v", err)
