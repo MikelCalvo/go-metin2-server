@@ -4896,6 +4896,10 @@ func newGameRuntimeWithOptionalSafeboxSQL(cfg config.Service, store loginticket.
 // already-owned store for this runtime only. It does not select a driver,
 // load a DSN, upsert, auto-run, or replace FileStore for any other runtime.
 func newGameRuntimeWithOptionalGroundSQL(cfg config.Service, store loginticket.Store, accounts accountstore.Store, staticActors staticstore.Store, interactions interactionstore.Store, items itemcatalog.Store, questState queststate.Store, transferTriggers []bootstrapTransferTrigger, safeboxSQL *safeboxstore.SQLStore, groundSQL *worldruntime.SQLGroundItemStore) (*gameRuntime, error) {
+	shoutCooldown, err := config.ShoutCooldown(cfg)
+	if err != nil {
+		return nil, err
+	}
 	if err := validateRuntimePersistenceConfig(cfg); err != nil {
 		return nil, err
 	}
@@ -5018,6 +5022,7 @@ func newGameRuntimeWithOptionalGroundSQL(cfg config.Service, store loginticket.S
 		var killingFlyTargetVID uint32
 		var killingFlySnapshotVersion uint64
 		var nextAllowedNormalAttackAt time.Time
+		var nextAllowedShoutAt time.Time
 		activeCharacterPosition := bootstrapCharacterPositionGeneral
 		var pendingPracticeMobServerOriginRetaliation bool
 		var pendingPracticeMobServerOriginRetaliationAt time.Time
@@ -8773,6 +8778,13 @@ func newGameRuntimeWithOptionalGroundSQL(cfg config.Service, store loginticket.S
 						}
 						return gameflow.ChatResult{Accepted: true, Delivery: &chatDelivery}
 					case chatproto.ChatTypeShout:
+						if shoutCooldown > 0 {
+							now := sessionNow()
+							if !nextAllowedShoutAt.IsZero() && now.Before(nextAllowedShoutAt) {
+								return gameflow.ChatResult{Accepted: false}
+							}
+							nextAllowedShoutAt = now.Add(shoutCooldown)
+						}
 						chatDelivery := ticketActorChatDeliveryPacket(selected, packet)
 						if liveSharedWorld {
 							sharedWorld.EnqueueToOtherSessionsInEmpire(sharedWorldID, selected, [][]byte{chatproto.EncodeChatDelivery(chatDelivery)})

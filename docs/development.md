@@ -133,6 +133,10 @@ The ops listener also carries loopback-only recovery/debug endpoints under `/loc
 
 `gamed` currently advertises `PublicAddr + port(LegacyAddr)` in `LOGIN_SUCCESS4`.
 
+### Bootstrap shout cooldown
+
+`METIN2_GAMED_SHOUT_COOLDOWN` is an optional strictly positive Go duration for a per-live-session shout cooldown (for example `2s`, not a recommended cadence). Empty or unset disables it; invalid, zero or negative values reject `gamed` startup. Reconnection clears the window; see the [shout cooldown contract](../spec/protocol/shout-chat-bootstrap.md#optional-per-session-cooldown).
+
 ### Bootstrap visibility policy
 
 `gamed` defaults to whole-map bootstrap visibility: connected players and static actors share visibility when they are in the same effective `MapIndex` on the local bootstrap channel.

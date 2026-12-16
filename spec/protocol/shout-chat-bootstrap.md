@@ -31,10 +31,9 @@ The current bootstrap runtime behavior is:
 6. if player A is still connected and still belongs to the same empire but has already reached the currently owned retaliation-driven `0`-HP floor, queued shout delivery is skipped instead while player B still keeps the normal self echo
 7. peers in other empires do not receive that delivery
 
-## Planned optional per-session cooldown (not implemented)
+## Optional per-session cooldown
 
-This section freezes the contract for a follow-up implementation. It does not
-change current shout behavior or add a runtime setting in this revision.
+The runtime implements the frozen behavior below. See [runtime configuration](../../docs/development.md#bootstrap-shout-cooldown) for the project-owned opt-in setting.
 
 - The cooldown must apply only when an explicit, project-owned duration is
   configured. Without a configured duration it must remain disabled, with no
@@ -69,5 +68,5 @@ This slice freezes:
 It does not yet freeze:
 - real shout range rules beyond the current empire boundary
 - channel or map scoping
-- broader anti-spam rules beyond the planned cooldown contract
+- broader anti-spam rules beyond the optional cooldown contract
 - operator/notice distinctions

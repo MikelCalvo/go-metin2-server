@@ -15950,6 +15950,124 @@ func TestNewGameSessionFactoryDoesNotQueueGuildChatAcrossDifferentGuilds(t *test
 	}
 }
 
+func TestShoutCooldownDisabledAndInvalidStartup(t *testing.T) {
+	store := loginticket.NewFileStore(t.TempDir())
+	a := peerVisibilityCharacter("NoCooldown", 0x01030101, 0x02040101, 1100, 2100, 0, 101, 201)
+	issuePeerTicket(t, store, "no-cool", 0x11111111, a)
+	t.Setenv("METIN2_GAMED_SHOUT_COOLDOWN", "bogus")
+	cfg := config.LoadService("gamed", "127.0.0.1:6060", ":13000", "127.0.0.1")
+	if _, err := newGameRuntimeWithAccountStore(cfg, store, nil); err == nil {
+		t.Fatal("invalid cooldown should reject startup")
+	}
+	t.Setenv("METIN2_GAMED_SHOUT_COOLDOWN", "")
+	cfg = config.LoadService("gamed", "127.0.0.1:6060", ":13000", "127.0.0.1")
+	runtime, err := newGameRuntimeWithAccountStore(cfg, store, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	flow, _ := enterGameWithLoginTicket(t, runtime.SessionFactory(), "no-cool", 0x11111111)
+	defer closeSessionFlow(t, flow)
+	for i := 0; i < 2; i++ {
+		out, err := flow.HandleClientFrame(decodeSingleFrame(t, chatproto.EncodeClientChat(chatproto.ClientChatPacket{Type: chatproto.ChatTypeShout, Message: "unlimited"})))
+		if err != nil || len(out) != 1 {
+			t.Fatalf("shout %d: %d frames, %v", i, len(out), err)
+		}
+	}
+}
+
+func TestShoutCooldownLiveSessions(t *testing.T) {
+	store := loginticket.NewFileStore(t.TempDir())
+	a := peerVisibilityCharacter("CooldownA", 0x01030101, 0x02040101, 1100, 2100, 0, 101, 201)
+	b := peerVisibilityCharacter("CooldownB", 0x01030102, 0x02040102, 1300, 2300, 2, 102, 202)
+	other := peerVisibilityCharacter("CooldownC", 0x01030103, 0x02040103, 1300, 2300, 2, 103, 203)
+	other.Empire = 3
+	issuePeerTicket(t, store, "cool-a", 0x11111111, a)
+	issuePeerTicket(t, store, "cool-b", 0x22222222, b)
+	issuePeerTicket(t, store, "cool-c", 0x33333333, other)
+	t.Setenv("METIN2_GAMED_SHOUT_COOLDOWN", "2s")
+	cfg := config.LoadService("gamed", "127.0.0.1:6060", ":13000", "127.0.0.1")
+	runtime, err := newGameRuntimeWithAccountStore(cfg, store, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	now := time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC)
+	runtime.now = func() time.Time { return now }
+	fa, _ := enterGameWithLoginTicket(t, runtime.SessionFactory(), "cool-a", 0x11111111)
+	fb, _ := enterGameWithLoginTicket(t, runtime.SessionFactory(), "cool-b", 0x22222222)
+	fc, _ := enterGameWithLoginTicket(t, runtime.SessionFactory(), "cool-c", 0x33333333)
+	defer closeSessionFlow(t, fa)
+	defer closeSessionFlow(t, fc)
+	_ = flushServerFrames(t, fa)
+	_ = flushServerFrames(t, fb)
+	_ = flushServerFrames(t, fc)
+	send := func(flow service.SessionFlow, kind uint8, message string) int {
+		t.Helper()
+		frames, err := flow.HandleClientFrame(decodeSingleFrame(t, chatproto.EncodeClientChat(chatproto.ClientChatPacket{Type: kind, Message: message})))
+		if err != nil {
+			t.Fatal(err)
+		}
+		return len(frames)
+	}
+	if n := send(fb, chatproto.ChatTypeShout, ""); n != 0 {
+		t.Fatalf("empty shout echo: %d", n)
+	}
+	if n := len(flushServerFrames(t, fa)); n != 0 {
+		t.Fatalf("empty shout peer: %d", n)
+	}
+	if n := send(fb, chatproto.ChatTypeShout, "first"); n != 1 {
+		t.Fatalf("first echo after empty shout: %d", n)
+	}
+	if n := len(flushServerFrames(t, fa)); n != 1 {
+		t.Fatalf("first peer: %d", n)
+	}
+	if n := len(flushServerFrames(t, fc)); n != 0 {
+		t.Fatalf("other empire: %d", n)
+	}
+	now = now.Add(time.Second)
+	blockedEcho := send(fb, chatproto.ChatTypeShout, "blocked")
+	if blockedEcho != 0 {
+		t.Errorf("blocked echo: %d", blockedEcho)
+	}
+	if n := len(flushServerFrames(t, fa)); n != 0 {
+		t.Errorf("blocked peer: %d", n)
+	}
+	if n := send(fb, chatproto.ChatTypeShout, ""); n != 0 {
+		t.Fatalf("empty shout during cooldown: %d", n)
+	}
+	if n := len(flushServerFrames(t, fa)); n != 0 {
+		t.Fatalf("empty shout during cooldown peer: %d", n)
+	}
+	if n := send(fb, chatproto.ChatTypeTalking, "talk"); n != 1 {
+		t.Fatalf("talk echo: %d", n)
+	}
+	_ = flushServerFrames(t, fa)
+	if n := send(fa, chatproto.ChatTypeShout, "independent"); n != 1 {
+		t.Fatalf("other sender: %d", n)
+	}
+	_ = flushServerFrames(t, fb)
+	now = now.Add(time.Second)
+	if n := send(fb, chatproto.ChatTypeShout, "boundary"); n != 1 {
+		t.Fatalf("boundary echo: %d", n)
+	}
+	if n := len(flushServerFrames(t, fa)); n != 1 {
+		t.Fatalf("boundary peer: %d", n)
+	}
+	closeSessionFlow(t, fb)
+	_ = flushServerFrames(t, fa)
+	_ = flushServerFrames(t, fc)
+	issuePeerTicket(t, store, "cool-b", 0x44444444, b)
+	fb, _ = enterGameWithLoginTicket(t, runtime.SessionFactory(), "cool-b", 0x44444444)
+	defer closeSessionFlow(t, fb)
+	_ = flushServerFrames(t, fa)
+	_ = flushServerFrames(t, fc)
+	if n := send(fb, chatproto.ChatTypeShout, "reconnected"); n != 1 {
+		t.Fatalf("reconnect echo: %d", n)
+	}
+	if n := len(flushServerFrames(t, fa)); n != 1 {
+		t.Fatalf("reconnect peer: %d", n)
+	}
+}
+
 func TestNewGameSessionFactoryQueuesShoutChatForConnectedPeers(t *testing.T) {
 	store := loginticket.NewFileStore(t.TempDir())
 	peerOne := peerVisibilityCharacter("PeerOne", 0x01030101, 0x02040101, 1100, 2100, 0, 101, 201)
