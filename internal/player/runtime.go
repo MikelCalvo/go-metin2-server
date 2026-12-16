@@ -845,6 +845,12 @@ func (r *Runtime) MoveInventoryItemCount(from inventory.SlotIndex, to inventory.
 }
 
 func (r *Runtime) MoveInventoryItemCountBounded(from inventory.SlotIndex, to inventory.SlotIndex, count uint16, maxCount uint16) (inventory.MoveResult, bool) {
+	return r.MoveInventoryItemCountBoundedWithReservedIDFloor(from, to, count, maxCount, 0)
+}
+
+// MoveInventoryItemCountBoundedWithReservedIDFloor excludes IDs held in another
+// live store from the inventory split allocator. The floor is inclusive.
+func (r *Runtime) MoveInventoryItemCountBoundedWithReservedIDFloor(from inventory.SlotIndex, to inventory.SlotIndex, count uint16, maxCount uint16, floor uint64) (inventory.MoveResult, bool) {
 	if r == nil || count == 0 {
 		return inventory.MoveResult{}, false
 	}
@@ -944,6 +950,12 @@ func (r *Runtime) MoveInventoryItemCountBounded(from inventory.SlotIndex, to inv
 	}
 	destinationItem := sourceItem
 	destinationItem.ID = r.nextSplitItemID()
+	if destinationItem.ID != 0 && destinationItem.ID <= floor {
+		if floor == ^uint64(0) {
+			return inventory.MoveResult{}, false
+		}
+		destinationItem.ID = floor + 1
+	}
 	destinationItem.Count = count
 	var err error
 	destinationItem, err = destinationItem.WithInventorySlot(to)

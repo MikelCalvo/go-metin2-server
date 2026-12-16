@@ -5444,11 +5444,43 @@ func newGameRuntimeWithOptionalGroundSQL(cfg config.Service, store loginticket.S
 			if err := sourceItem.Validate(); err != nil {
 				return gameflow.ItemMoveResult{Accepted: false}
 			}
-			if packet.Count != 0 && uint16(packet.Count) != sourceItem.Count {
+			if uint16(packet.Count) > sourceItem.Count {
 				return gameflow.ItemMoveResult{Accepted: false}
 			}
 			if _, destinationOccupied := activeBeltItems[destinationSlot]; destinationOccupied {
 				return gameflow.ItemMoveResult{Accepted: false}
+			}
+			if packet.Count != 0 && uint16(packet.Count) < sourceItem.Count {
+				if !template.Stackable || template.AntiStack || template.AntiGet || template.AntiDrop || template.AntiGive || template.AntiSell || template.EquipSlot != "" || !selectedPlayer.CanUseTemplate(template) {
+					return gameflow.ItemMoveResult{Accepted: false}
+				}
+				count := uint16(packet.Count)
+				nextID := nextSafeboxSplitItemID(selectedPlayer, activeBeltItems)
+				remainder, ok := safeboxPartialSplitRemainderItem(sourceItem, count)
+				if !ok {
+					return gameflow.ItemMoveResult{Accepted: false}
+				}
+				split, ok := safeboxPartialSplitDestinationItem(sourceItem, nextID, count, inventory.SlotIndex(destinationSlot))
+				if !ok {
+					return gameflow.ItemMoveResult{Accepted: false}
+				}
+				sourceFrame, err := encodeBootstrapItemFrameWithTemplates(itemproto.BeltPosition(uint16(sourceSlot)), remainder, runtime.itemTemplates)
+				if err != nil {
+					return gameflow.ItemMoveResult{Accepted: false}
+				}
+				destinationFrame, err := encodeBootstrapItemFrameWithTemplates(itemproto.BeltPosition(uint16(destinationSlot)), split, runtime.itemTemplates)
+				if err != nil {
+					return gameflow.ItemMoveResult{Accepted: false}
+				}
+				activeBeltItems[sourceSlot] = remainder
+				activeBeltItems[destinationSlot] = split
+				if err := persistActiveBeltCells(selectedPlayer); err != nil {
+					delete(activeBeltItems, destinationSlot)
+					activeBeltItems[sourceSlot] = sourceItem
+					_ = persistActiveBeltCells(selectedPlayer)
+					return gameflow.ItemMoveResult{Accepted: false}
+				}
+				return gameflow.ItemMoveResult{Accepted: true, Frames: [][]byte{sourceFrame, destinationFrame}}
 			}
 			resultItem, ok := safeboxWholeStackRelocateItem(sourceItem, inventory.SlotIndex(destinationSlot))
 			if !ok {
@@ -9784,7 +9816,13 @@ func newGameRuntimeWithOptionalGroundSQL(cfg config.Service, store loginticket.S
 						moveResult, ok = selectedPlayer.MoveInventoryItemBounded(fromSlot, toSlot, maxCount)
 					} else {
 						moveCount := uint16(packet.Count)
-						moveResult, ok = selectedPlayer.MoveInventoryItemCountBounded(fromSlot, toSlot, moveCount, maxCount)
+						var beltMaxID uint64
+						for _, item := range runtime.beltCellsForCharacter(sessionTicket.Login, selectedPlayer.LiveCharacter().ID) {
+							if item.ID > beltMaxID {
+								beltMaxID = item.ID
+							}
+						}
+						moveResult, ok = selectedPlayer.MoveInventoryItemCountBoundedWithReservedIDFloor(fromSlot, toSlot, moveCount, maxCount, beltMaxID)
 					}
 					if !ok {
 						return gameflow.ItemMoveResult{Accepted: false}
