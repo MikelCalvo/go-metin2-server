@@ -5479,6 +5479,59 @@ func TestLocalMapOccupancyEndpointRejectsWrongMethod(t *testing.T) {
 	}
 }
 
+func TestLocalShardDiscoverySnapshot(t *testing.T) {
+	calls := 0
+	channel := uint8(7)
+	mux := RegisterLocalRuntimeConfigEndpoint(NewPprofMux("gamed"), func() any {
+		calls++
+		return struct {
+			LocalChannelID uint8  `json:"local_channel_id"`
+			Secret         string `json:"secret"`
+		}{channel, "not exposed"}
+	})
+	request := func(method, addr string) *httptest.ResponseRecorder {
+		req := httptest.NewRequest(method, "/local/shard-discovery", nil)
+		req.RemoteAddr = addr
+		rec := httptest.NewRecorder()
+		mux.ServeHTTP(rec, req)
+		return rec
+	}
+	for _, addr := range []string{"127.0.0.1:1234", "[::1]:1234"} {
+		rec := request(http.MethodGet, addr)
+		if rec.Code != http.StatusOK || strings.TrimSpace(rec.Body.String()) != `{"local_channel_id":7}` || !strings.HasPrefix(rec.Header().Get("Content-Type"), "application/json") {
+			t.Fatalf("snapshot: %d %q %q", rec.Code, rec.Body.String(), rec.Header().Get("Content-Type"))
+		}
+	}
+	before := calls
+	if got := request(http.MethodGet, "192.0.2.1:1234").Code; got != http.StatusForbidden {
+		t.Fatalf("remote status %d", got)
+	}
+	if got := request(http.MethodPost, "127.0.0.1:1234").Code; got != http.StatusMethodNotAllowed {
+		t.Fatalf("method status %d", got)
+	}
+	if calls != before {
+		t.Fatal("rejected request called snapshotter")
+	}
+	channel = 0
+	rec := request(http.MethodGet, "127.0.0.1:1234")
+	if rec.Code != http.StatusServiceUnavailable || strings.Contains(rec.Body.String(), "local_channel_id") {
+		t.Fatalf("missing channel: %d %q", rec.Code, rec.Body.String())
+	}
+}
+
+func TestLocalShardDiscoveryInvalidSnapshotFailsClosed(t *testing.T) {
+	for _, snapshot := range []any{nil, map[string]any{}, map[string]any{"local_channel_id": -1}, map[string]any{"local_channel_id": 256}, make(chan int)} {
+		mux := RegisterLocalRuntimeConfigEndpoint(NewPprofMux("gamed"), func() any { return snapshot })
+		req := httptest.NewRequest(http.MethodGet, "/local/shard-discovery", nil)
+		req.RemoteAddr = "127.0.0.1:1000"
+		rec := httptest.NewRecorder()
+		mux.ServeHTTP(rec, req)
+		if rec.Code != http.StatusServiceUnavailable {
+			t.Fatalf("snapshot %v: status %d", snapshot, rec.Code)
+		}
+	}
+}
+
 func TestLocalRuntimeConfigEndpointReturnsJSONSnapshotForLoopbackGet(t *testing.T) {
 	snapshotter := &stubRuntimeConfigSnapshotter{snapshot: map[string]any{"local_channel_id": 1, "visibility_mode": "radius", "visibility_radius": int32(400), "visibility_sector_size": int32(200), "persistence": map[string]any{"account_store_dir": "/state/accounts", "login_ticket_store_dir": "/state/tickets"}}}
 	mux := RegisterLocalRuntimeConfigEndpoint(NewPprofMux("gamed"), snapshotter.RuntimeConfig)

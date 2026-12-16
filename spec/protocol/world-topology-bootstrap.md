@@ -64,6 +64,10 @@ The first sector helper is a deterministic coordinate utility. Negative coordina
 
 The active runtime topology can be inspected through the loopback-only `GET /local/runtime-config` endpoint on `gamed`, which reports the local channel id and the selected visibility policy parameters.
 
+### Local shard-discovery snapshot
+
+`GET /local/shard-discovery` is a loopback-only, read-only ops endpoint registered alongside `GET /local/runtime-config` on `gamed`. It returns `200` with JSON `{"local_channel_id":1}` (using the actual already-owned nonzero channel id, not a registry or a hard-coded channel). It reads the same runtime snapshot as runtime-config. If that snapshot cannot supply a nonzero id, it returns `503` without a snapshot; it must not manufacture ownership. Non-loopback GET returns `403`, and other methods return `405`. No player, account, channel ownership, routing, or persistent state is changed. The response is neither a list of remote shards nor evidence that another channel exists.
+
 ## Why this slice exists
 
 Earlier slices had already frozen map-index world scope and the first chat-scope hardening, but the actual decisions still lived as ad-hoc helper logic in `internal/minimal`.

@@ -1816,6 +1816,29 @@ func RegisterLocalRuntimeConfigEndpoint(mux *http.ServeMux, runtimeConfig func()
 		return mux
 	}
 
+	mux.HandleFunc("/local/shard-discovery", func(w http.ResponseWriter, r *http.Request) {
+		if r.Method != http.MethodGet {
+			w.WriteHeader(http.StatusMethodNotAllowed)
+			return
+		}
+		if !isLoopbackRemoteAddr(r.RemoteAddr) {
+			w.WriteHeader(http.StatusForbidden)
+			return
+		}
+		// Extract only the local identity from the same snapshot used by
+		// runtime-config; never expose its persistence or database details.
+		var snapshot struct {
+			LocalChannelID uint8 `json:"local_channel_id"`
+		}
+		raw, err := json.Marshal(runtimeConfig())
+		if err != nil || json.Unmarshal(raw, &snapshot) != nil || snapshot.LocalChannelID == 0 {
+			w.WriteHeader(http.StatusServiceUnavailable)
+			return
+		}
+		w.Header().Set("Content-Type", "application/json; charset=utf-8")
+		_ = json.NewEncoder(w).Encode(snapshot)
+	})
+
 	mux.HandleFunc("/local/runtime-config", func(w http.ResponseWriter, r *http.Request) {
 		if r.Method != http.MethodGet {
 			w.WriteHeader(http.StatusMethodNotAllowed)
