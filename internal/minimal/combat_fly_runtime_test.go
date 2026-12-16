@@ -388,8 +388,8 @@ func TestGameSessionFlowAddFlyTargetingSelectedDummyEchoesToVisiblePeer(t *testi
 		if extra := flushServerFrames(t, ownerFlow); len(extra) != 0 {
 			t.Fatalf("accepted add-fly queued duplicate owner frames: %d", len(extra))
 		}
-		if extra := flushServerFrames(t, peerFlow); len(extra) != 1 || string(extra[0]) != string(out[0]) {
-			t.Fatalf("accepted add-fly must queue exactly the owner echo (not CREATE_FLY) to peer: %d frames", len(extra))
+		if extra := flushServerFrames(t, peerFlow); len(extra) != 2 || string(extra[0]) != string(out[0]) || string(extra[1]) != string(out[1]) {
+			t.Fatalf("accepted add-fly must queue echo then CREATE_FLY to peer: %d frames", len(extra))
 		}
 		if extra := flushServerFrames(t, floorFlow); len(extra) != 0 {
 			t.Fatalf("zero-HP peer received ADD_FLY: %d frames", len(extra))
@@ -397,8 +397,8 @@ func TestGameSessionFlowAddFlyTargetingSelectedDummyEchoesToVisiblePeer(t *testi
 		if extra := flushServerFrames(t, farFlow); len(extra) != 0 {
 			t.Fatalf("out-of-visibility peer received ADD_FLY: %d frames", len(extra))
 		}
-		if extra := flushServerFrames(t, targetOnlyFlow); len(extra) != 0 {
-			t.Fatalf("peer outside shooter visibility received ADD_FLY: %d frames", len(extra))
+		if extra := flushServerFrames(t, targetOnlyFlow); len(extra) != 1 || string(extra[0]) != string(out[1]) {
+			t.Fatalf("target-only peer must receive only CREATE_FLY: %d frames", len(extra))
 		}
 	}
 	attack, err := ownerFlow.HandleClientFrame(decodeSingleFrame(t, combatproto.EncodeClientAttack(combatproto.ClientAttackPacket{AttackType: combatproto.ClientAttackTypeNormal, TargetVID: targetVID})))

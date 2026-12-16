@@ -10613,14 +10613,16 @@ func newGameRuntimeWithOptionalGroundSQL(cfg config.Service, store loginticket.S
 						return gameflow.FlyTargetingResult{Accepted: false}
 					}
 					echo := encodeBootstrapAddFlyTargetingEcho(startVID, endVID, packet.X, packet.Y)
+					flyFrame := encodeBootstrapCreateFly(startVID, endVID)
 					if sharedWorld != nil && actorEntityID != 0 {
 						sharedWorld.enqueueStaticActorFrames(actorEntityID, sharedWorldID, [][]byte{echo}, true)
+						sharedWorld.EnqueueStaticActorFramesToVisiblePeers(actorEntityID, sharedWorldID, [][]byte{flyFrame})
 					}
 					return gameflow.FlyTargetingResult{
 						Accepted: true,
 						Frames: [][]byte{
 							echo,
-							encodeBootstrapCreateFly(startVID, endVID),
+							flyFrame,
 						},
 					}
 				},
