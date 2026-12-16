@@ -73,6 +73,10 @@ Client-source inspection of the TMP4-compatible client shows game-phase handlers
 
 The same client dispatch table keeps these packets separate from the selected-target HP packet `TARGET(0x0A10)`. Combat target selection continues to return `TARGET(0x0A10)` as the HP acknowledgement; create/update/delete companions use the pending self-only presentation path and do not replace the combat HP carrier.
 
+## Operator/runtime invalidation contract
+
+When an already-owned operator/runtime removal or in-place actor update clears the selected dummy and queues `TARGET(0, 0)`, queue exactly one self-only `TARGET_DELETE` for its successfully queued marker immediately after that clear. Preserve the existing actor teardown/refresh, target-clear and engagement-release order. A markerless or unselected actor cannot produce a delete; an explicit clear or target death must not duplicate it. An undrained create precedes its delete. This does not add a position marker update, peer/minimap fanout, or a new invalidation rule; other implicit clears remain outside this contract.
+
 ## Current runtime rule
 
 The shipped runtime now emits `TARGET_CREATE_NEW` only on this accepted non-zero `TARGET` seam:

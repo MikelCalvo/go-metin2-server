@@ -1,6 +1,8 @@
 package minimal
 
 import (
+	"fmt"
+	"sync"
 	"testing"
 	"time"
 
@@ -121,6 +123,276 @@ func TestGameSessionFlowAcceptedNonZeroTargetQueuesSelfOnlyTargetCreateNew(t *te
 		t.Fatalf("expected visible peer to receive only DAMAGE_INFO after dummy hit, got %d", len(peerHitQueued))
 	}
 	assertDamageInfoFrame(t, peerHitQueued[0], targetVID, int32(worldruntime.TrainingDummyBootstrapDamagePerNormalAttack), "peer hit after marker presentation")
+}
+
+func TestOperatorInvalidationDeletesOnlyCreatedSelectedMarker(t *testing.T) {
+	for _, tc := range []struct {
+		name, operation           string
+		selected, marker, pending bool
+	}{
+		{"remove-pending", "remove", true, true, true},
+		{"remove-markerless", "remove", true, false, false},
+		{"remove-unselected", "remove", false, true, false},
+		{"update", "update", true, true, false},
+		{"update-markerless", "update", true, false, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			store := loginticket.NewFileStore(t.TempDir())
+			owner := peerVisibilityCharacter("InvalidOwner", 0x01030901, 0x02040901, 1100, 2100, 0, 101, 201)
+			peer := peerVisibilityCharacter("InvalidPeer", 0x01030902, 0x02040902, 1120, 2100, 0, 102, 202)
+			issuePeerTicket(t, store, "invalid-owner", 0x09090901, owner)
+			issuePeerTicket(t, store, "invalid-peer", 0x09090902, peer)
+			runtime, err := newGameRuntimeWithAccountStore(config.Service{LegacyAddr: ":13000", PublicAddr: "127.0.0.1"}, store, nil)
+			if err != nil {
+				t.Fatal(err)
+			}
+			name := "InvalidDummy"
+			if !tc.marker {
+				name = "ActorNameExactlyThirtyThreeBytes!"
+			}
+			actor, ok := runtime.sharedWorld.RegisterStaticActorWithCombatKind(0, name, bootstrapMapIndex, 1200, 2200, 20350, worldruntime.StaticActorCombatKindTrainingDummy)
+			if !ok {
+				t.Fatal("register dummy")
+			}
+			vid := uint32(actor.EntityID)
+			flow, _ := enterGameWithLoginTicket(t, runtime.SessionFactory(), "invalid-owner", 0x09090901)
+			defer closeSessionFlow(t, flow)
+			peerFlow, _ := enterGameWithLoginTicket(t, runtime.SessionFactory(), "invalid-peer", 0x09090902)
+			defer closeSessionFlow(t, peerFlow)
+			flushServerFrames(t, flow)
+			flushServerFrames(t, peerFlow)
+			if tc.selected {
+				out, err := flow.HandleClientFrame(decodeSingleFrame(t, combatproto.EncodeClientTarget(combatproto.ClientTargetPacket{TargetVID: vid})))
+				if err != nil || len(out) != 1 {
+					t.Fatalf("select: frames=%d err=%v", len(out), err)
+				}
+				if !tc.pending {
+					queued := flushServerFrames(t, flow)
+					if tc.marker {
+						if len(queued) != 1 {
+							t.Fatalf("missing marker create: %d", len(queued))
+						}
+					} else if len(queued) != 0 {
+						t.Fatalf("markerless create: %d", len(queued))
+					}
+				}
+			}
+			if tc.operation == "remove" {
+				if _, ok := runtime.RemoveStaticActor(actor.EntityID); !ok {
+					t.Fatal("remove")
+				}
+			} else {
+				if _, ok := runtime.sharedWorld.UpdateStaticActorWithCombatKind(actor.EntityID, name, bootstrapMapIndex, 1210, 2210, 20350, worldruntime.StaticActorCombatKindTrainingDummy); !ok {
+					t.Fatal("update")
+				}
+			}
+			queued := flushServerFrames(t, flow)
+			peerQueued := flushServerFrames(t, peerFlow)
+			for _, frame := range peerQueued {
+				if _, err := combatproto.DecodeServerTargetDelete(decodeSingleFrame(t, frame)); err == nil {
+					t.Fatal("marker delete leaked to peer")
+				}
+			}
+			start := 0
+			if tc.pending {
+				if len(queued) == 0 {
+					t.Fatal("missing pending create")
+				}
+				created, err := combatproto.DecodeServerTargetCreateNew(decodeSingleFrame(t, queued[0]))
+				if err != nil || created.ID != int32(vid) {
+					t.Fatalf("create must precede invalidation: %+v %v", created, err)
+				}
+				start++
+			}
+			if len(queued)-start < len(peerQueued) {
+				t.Fatal("missing actor teardown/refresh")
+			}
+			for i, frame := range peerQueued {
+				if string(frame) != string(queued[start+i]) {
+					t.Fatal("owner actor teardown/refresh order differs from peer")
+				}
+			}
+			start += len(peerQueued)
+			if tc.selected {
+				if len(queued) <= start {
+					t.Fatal("missing target clear")
+				}
+				clear, err := combatproto.DecodeServerTarget(decodeSingleFrame(t, queued[start]))
+				if err != nil || clear.TargetVID != 0 || clear.HPPercent != 0 {
+					t.Fatalf("clear: %+v %v", clear, err)
+				}
+				start++
+			}
+			if tc.selected && tc.marker {
+				assertSelfOnlyTargetDelete(t, queued[start:], int32(vid))
+			} else if len(queued) != start {
+				t.Fatalf("unexpected marker delete or other frames: %d", len(queued)-start)
+			}
+			out, err := flow.HandleClientFrame(decodeSingleFrame(t, combatproto.EncodeClientTarget(combatproto.ClientTargetPacket{})))
+			if err != nil || len(out) != 0 {
+				t.Fatalf("explicit clear: %d %v", len(out), err)
+			}
+			if queued := flushServerFrames(t, flow); len(queued) != 0 {
+				t.Fatalf("explicit clear duplicated delete: %d", len(queued))
+			}
+		})
+	}
+}
+
+func TestOtherPlayerDeathThenExplicitClearConsumesMarkerOnce(t *testing.T) {
+	for _, removeAfterDeath := range []bool{false, true} {
+		t.Run(fmt.Sprintf("remove-after-death-%t", removeAfterDeath), func(t *testing.T) {
+			store := loginticket.NewFileStore(t.TempDir())
+			owner := peerVisibilityCharacter("DeathOwner", 0x01030931, 0x02040931, 1100, 2100, 0, 101, 201)
+			killer := peerVisibilityCharacter("DeathKiller", 0x01030932, 0x02040932, 1120, 2100, 0, 102, 202)
+			issuePeerTicket(t, store, "death-owner", 0x09090931, owner)
+			issuePeerTicket(t, store, "death-killer", 0x09090932, killer)
+			runtime, err := newGameRuntimeWithAccountStore(config.Service{LegacyAddr: ":13000", PublicAddr: "127.0.0.1"}, store, nil)
+			if err != nil {
+				t.Fatal(err)
+			}
+			actor, ok := runtime.sharedWorld.RegisterStaticActorWithCombatKind(0, "DeathDummy", bootstrapMapIndex, 1200, 2200, 20350, worldruntime.StaticActorCombatKindTrainingDummy)
+			if !ok {
+				t.Fatal("register dummy")
+			}
+			vid := uint32(actor.EntityID)
+			ownerFlow, _ := enterGameWithLoginTicket(t, runtime.SessionFactory(), "death-owner", 0x09090931)
+			defer closeSessionFlow(t, ownerFlow)
+			killerFlow, _ := enterGameWithLoginTicket(t, runtime.SessionFactory(), "death-killer", 0x09090932)
+			defer closeSessionFlow(t, killerFlow)
+			flushServerFrames(t, ownerFlow)
+			flushServerFrames(t, killerFlow)
+			out, err := ownerFlow.HandleClientFrame(decodeSingleFrame(t, combatproto.EncodeClientTarget(combatproto.ClientTargetPacket{TargetVID: vid})))
+			if err != nil || len(out) != 1 {
+				t.Fatalf("owner select: %d %v", len(out), err)
+			}
+			if queued := flushServerFrames(t, ownerFlow); len(queued) != 1 {
+				t.Fatalf("owner create: %d", len(queued))
+			}
+			out, err = killerFlow.HandleClientFrame(decodeSingleFrame(t, combatproto.EncodeClientTarget(combatproto.ClientTargetPacket{TargetVID: vid})))
+			if err != nil || len(out) != 1 {
+				t.Fatalf("killer select: %d %v", len(out), err)
+			}
+			flushServerFrames(t, killerFlow)
+			runtime.sharedWorld.mu.Lock()
+			runtime.sharedWorld.staticActorCombatHP[actor.EntityID] = uint8(worldruntime.TrainingDummyBootstrapDamagePerNormalAttack)
+			runtime.sharedWorld.mu.Unlock()
+			out, err = killerFlow.HandleClientFrame(decodeSingleFrame(t, combatproto.EncodeClientAttack(combatproto.ClientAttackPacket{AttackType: combatproto.ClientAttackTypeNormal, TargetVID: vid})))
+			if err != nil || len(out) == 0 {
+				t.Fatalf("lethal attack: %d %v", len(out), err)
+			}
+			queued := flushServerFrames(t, ownerFlow)
+			for _, raw := range queued {
+				if _, e := combatproto.DecodeServerTargetDelete(decodeSingleFrame(t, raw)); e == nil {
+					t.Fatal("implicit death unexpectedly deleted marker")
+				}
+			}
+			if removeAfterDeath {
+				if _, ok := runtime.RemoveStaticActor(actor.EntityID); !ok {
+					t.Fatal("remove dead dummy")
+				}
+				for _, raw := range flushServerFrames(t, ownerFlow) {
+					if _, e := combatproto.DecodeServerTargetDelete(decodeSingleFrame(t, raw)); e == nil {
+						t.Fatal("unselected removal deleted marker")
+					}
+				}
+			}
+			out, err = ownerFlow.HandleClientFrame(decodeSingleFrame(t, combatproto.EncodeClientTarget(combatproto.ClientTargetPacket{})))
+			if err != nil || len(out) != 0 {
+				t.Fatalf("explicit clear: %d %v", len(out), err)
+			}
+			assertSelfOnlyTargetDelete(t, flushServerFrames(t, ownerFlow), int32(vid))
+			out, err = ownerFlow.HandleClientFrame(decodeSingleFrame(t, combatproto.EncodeClientTarget(combatproto.ClientTargetPacket{})))
+			if err != nil || len(out) != 0 || len(flushServerFrames(t, ownerFlow)) != 0 {
+				t.Fatal("duplicate clear")
+			}
+		})
+	}
+}
+
+func TestOperatorInvalidationSerializesMarkerOwnership(t *testing.T) {
+	for _, mode := range []string{"select", "clear", "movement", "death"} {
+		t.Run(mode, func(t *testing.T) {
+			store := loginticket.NewFileStore(t.TempDir())
+			owner := peerVisibilityCharacter("RaceOwner", 0x01030911, 0x02040911, 1100, 2100, 0, 101, 201)
+			issuePeerTicket(t, store, "race-owner", 0x09090911, owner)
+			runtime, err := newGameRuntimeWithAccountStore(config.Service{LegacyAddr: ":13000", PublicAddr: "127.0.0.1"}, store, nil)
+			if err != nil {
+				t.Fatal(err)
+			}
+			actor, ok := runtime.sharedWorld.RegisterStaticActorWithCombatKind(0, "RaceDummy", bootstrapMapIndex, 1200, 2200, 20350, worldruntime.StaticActorCombatKindTrainingDummy)
+			if !ok {
+				t.Fatal("register dummy")
+			}
+			vid := uint32(actor.EntityID)
+			flow, _ := enterGameWithLoginTicket(t, runtime.SessionFactory(), "race-owner", 0x09090911)
+			defer closeSessionFlow(t, flow)
+			flushServerFrames(t, flow)
+			if mode != "select" {
+				out, err := flow.HandleClientFrame(decodeSingleFrame(t, combatproto.EncodeClientTarget(combatproto.ClientTargetPacket{TargetVID: vid})))
+				if err != nil || len(out) != 1 {
+					t.Fatalf("select: %d %v", len(out), err)
+				}
+				flushServerFrames(t, flow)
+			}
+			var action []byte
+			switch mode {
+			case "select":
+				action = combatproto.EncodeClientTarget(combatproto.ClientTargetPacket{TargetVID: vid})
+			case "clear":
+				action = combatproto.EncodeClientTarget(combatproto.ClientTargetPacket{})
+			case "movement":
+				action = movep.EncodeMove(movep.MovePacket{Func: 1, X: 1700, Y: 2800})
+			case "death":
+				// Make the next accepted normal hit lethal without bypassing the hit resolver.
+				runtime.sharedWorld.mu.Lock()
+				runtime.sharedWorld.staticActorCombatHP[actor.EntityID] = uint8(worldruntime.TrainingDummyBootstrapDamagePerNormalAttack)
+				runtime.sharedWorld.mu.Unlock()
+				action = combatproto.EncodeClientAttack(combatproto.ClientAttackPacket{AttackType: combatproto.ClientAttackTypeNormal, TargetVID: vid})
+			}
+			frame := decodeSingleFrame(t, action)
+			start := make(chan struct{})
+			var wg sync.WaitGroup
+			wg.Add(2)
+			var actionErr error
+			var actionOut [][]byte
+			go func() { defer wg.Done(); <-start; actionOut, actionErr = flow.HandleClientFrame(frame) }()
+			go func() { defer wg.Done(); <-start; runtime.RemoveStaticActor(actor.EntityID) }()
+			close(start)
+			wg.Wait()
+			if actionErr != nil {
+				t.Fatalf("action: %v", actionErr)
+			}
+			queued := flushServerFrames(t, flow)
+			creates, deletes := 0, 0
+			for _, raw := range queued {
+				decoded := decodeSingleFrame(t, raw)
+				if p, err := combatproto.DecodeServerTargetCreateNew(decoded); err == nil && p.ID == int32(vid) {
+					creates++
+				}
+				if p, err := combatproto.DecodeServerTargetDelete(decoded); err == nil && p.ID == int32(vid) {
+					deletes++
+				}
+			}
+			if deletes > 1 {
+				t.Fatalf("duplicate marker deletion: %d", deletes)
+			}
+			if mode == "select" && creates != deletes {
+				t.Fatalf("orphan marker: creates=%d deletes=%d", creates, deletes)
+			}
+			if mode == "death" {
+				if len(actionOut) == 0 && deletes != 1 {
+					t.Fatalf("remove won without deleting marker: %d", deletes)
+				}
+				if len(actionOut) > 0 && deletes != 0 {
+					t.Fatalf("death won but remove deleted marker: %d", deletes)
+				}
+			}
+			if mode != "select" && mode != "death" && deletes != 1 {
+				t.Fatalf("missing marker deletion: %d", deletes)
+			}
+		})
+	}
 }
 
 func TestGameSessionFlowExplicitTargetClearDeletesOnlyOwnersSelectedMarker(t *testing.T) {

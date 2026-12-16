@@ -5959,9 +5959,6 @@ func newGameRuntimeWithOptionalGroundSQL(cfg config.Service, store loginticket.S
 		}
 		var armPracticeMobServerOriginRetaliationFromProximityEngagement func()
 		var flushPendingPracticeMobServerOriginRetaliation func(pending *pendingServerFrames)
-		enqueueCombatTargetClear := func() {
-			pending.Enqueue([][]byte{combatproto.EncodeServerClearTarget()})
-		}
 		validSelectedMarkerBeforeMovement := func() bool {
 			if sharedWorld == nil || activeCombatTargetMarkerVID == 0 || activeCombatTargetMarkerVID != activeCombatTargetVID {
 				return false
@@ -5978,15 +5975,10 @@ func newGameRuntimeWithOptionalGroundSQL(cfg config.Service, store loginticket.S
 				if resolution.Accepted && resolution.Packet != nil && resolution.Packet.TargetVID == activeCombatTargetVID {
 					return
 				}
-				markerVID := activeCombatTargetMarkerVID
-				deleteMarker := hadValidMarker && markerVID == activeCombatTargetVID &&
-					(resolution.Failure == StaticActorCombatTargetFailureTargetNotVisible || resolution.Failure == StaticActorCombatTargetFailureTargetOutOfRange) &&
-					sharedWorld.sessionStillOwnsCombatTarget(sharedWorldID, activeCombatTargetVID, activeCombatTargetSnapshotVersion)
+				deleteMarker := hadValidMarker && activeCombatTargetMarkerVID == activeCombatTargetVID &&
+					(resolution.Failure == StaticActorCombatTargetFailureTargetNotVisible || resolution.Failure == StaticActorCombatTargetFailureTargetOutOfRange)
+				sharedWorld.consumeCombatMarker(sharedWorldID, activeCombatTargetVID, activeCombatTargetSnapshotVersion, true, deleteMarker, pending)
 				clearActiveCombatTarget()
-				enqueueCombatTargetClear()
-				if deleteMarker {
-					pending.Enqueue([][]byte{combatproto.EncodeServerTargetDelete(combatproto.ServerTargetDeletePacket{ID: int32(markerVID)})})
-				}
 				return
 			}
 			// Proximity-only engagement has no selected target. Leaving the
@@ -10684,20 +10676,15 @@ func newGameRuntimeWithOptionalGroundSQL(cfg config.Service, store loginticket.S
 						return gameflow.TargetResult{Accepted: false}
 					}
 					if packet.TargetVID == 0 {
-						// Only an accepted explicit clear removes the marker created for
-						// this session's selected combat target. Other clear paths keep
-						// their existing TARGET HP/visibility behavior.
-						previousMarkerVID := activeCombatTargetMarkerVID
+						sharedWorld.consumeCombatMarker(sharedWorldID, 0, 0, false, false, pending)
 						clearActiveCombatTarget()
-						if previousMarkerVID != 0 {
-							pending.Enqueue([][]byte{combatproto.EncodeServerTargetDelete(combatproto.ServerTargetDeletePacket{ID: int32(previousMarkerVID)})})
-						}
 						return gameflow.TargetResult{Accepted: true}
 					}
-					resolution := runtime.resolveStaticActorCombatTarget(sharedWorldID, packet.TargetVID)
-					if !resolution.Accepted || resolution.Packet == nil {
+					attempt, markerCreated := sharedWorld.selectCombatTarget(sharedWorldID, packet.TargetVID, pending)
+					if !attempt.Accepted {
 						return gameflow.TargetResult{Accepted: false}
 					}
+					resolution := staticActorCombatTargetResolution{Accepted: true, Actor: attempt.Actor, SnapshotVersion: attempt.SnapshotVersion, Packet: &combatproto.ServerTargetPacket{TargetVID: attempt.TargetVID, HPPercent: attempt.HPPercent}}
 					if activeCombatTargetVID != resolution.Packet.TargetVID || activeCombatTargetSnapshotVersion != resolution.SnapshotVersion {
 						killingFlyTargetVID = 0
 						killingFlySnapshotVersion = 0
@@ -10712,7 +10699,6 @@ func newGameRuntimeWithOptionalGroundSQL(cfg config.Service, store loginticket.S
 					activeCombatTargetVID = resolution.Packet.TargetVID
 					activeCombatTargetSnapshotVersion = resolution.SnapshotVersion
 					if sharedWorld != nil && sharedWorldID != 0 {
-						sharedWorld.SetSessionCombatTarget(sharedWorldID, resolution.Packet.TargetVID)
 						if pendingPracticeMobServerOriginRetaliation &&
 							pendingPracticeMobServerOriginRetaliationTargetVID == resolution.Packet.TargetVID &&
 							pendingPracticeMobServerOriginRetaliationSnapshotVersion == resolution.SnapshotVersion &&
@@ -10721,7 +10707,7 @@ func newGameRuntimeWithOptionalGroundSQL(cfg config.Service, store loginticket.S
 						}
 					}
 					activeCombatTargetMarkerVID = 0
-					if maybeEnqueueAcceptedTargetCreateNew(pending, resolution) {
+					if markerCreated {
 						activeCombatTargetMarkerVID = resolution.Packet.TargetVID
 					}
 					return gameflow.TargetResult{Accepted: true, Frames: [][]byte{combatproto.EncodeServerTarget(*resolution.Packet)}}
