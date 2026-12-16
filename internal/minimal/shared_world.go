@@ -10,6 +10,7 @@ import (
 	"unicode"
 	"unicode/utf8"
 
+	"github.com/MikelCalvo/go-metin2-server/internal/accountstore"
 	"github.com/MikelCalvo/go-metin2-server/internal/inventory"
 	itemcatalog "github.com/MikelCalvo/go-metin2-server/internal/itemstore"
 	"github.com/MikelCalvo/go-metin2-server/internal/loginticket"
@@ -95,6 +96,7 @@ type sharedWorldRegistry struct {
 	nextStaticActorCombatSnapshotID uint64
 	lastKnownCharacters             map[uint64]loginticket.Character
 	sessionLogins                   map[uint64]string
+	sessionChannels                 map[uint64]uint8
 	groundItemsByVID                map[uint32]sharedGroundItem
 	itemTemplates                   map[uint32]itemcatalog.Template
 	suppressStaticActorFanout       bool
@@ -457,6 +459,7 @@ func newSharedWorldRegistryWithTopology(topology worldruntime.BootstrapTopology)
 		exchangeGold:                       make(map[uint64]uint32),
 		lastKnownCharacters:                make(map[uint64]loginticket.Character),
 		sessionLogins:                      make(map[uint64]string),
+		sessionChannels:                    make(map[uint64]uint8),
 		groundItemsByVID:                   make(map[uint32]sharedGroundItem),
 		now:                                time.Now,
 	}
@@ -4448,6 +4451,7 @@ func (r *sharedWorldRegistry) removeStaleOwnershipLocked(entityIDs []uint64) boo
 		_, _ = r.entities.Remove(entityID)
 		delete(r.lastKnownCharacters, entityID)
 		delete(r.sessionLogins, entityID)
+		delete(r.sessionChannels, entityID)
 		if !ok {
 			continue
 		}
@@ -4494,9 +4498,14 @@ func (r *sharedWorldRegistry) Join(character loginticket.Character, pending *pen
 	}
 	id := registered.Entity.ID
 	r.lastKnownCharacters[id] = character
+	if r.sessionChannels == nil {
+		r.sessionChannels = make(map[uint64]uint8)
+	}
+	r.sessionChannels[id] = r.topology.LocalChannelID()
 	if !registerSharedWorldSessionEntry(r.sessionDirectory, id, pending, relocate) {
 		delete(r.lastKnownCharacters, id)
 		delete(r.sessionLogins, id)
+		delete(r.sessionChannels, id)
 		_, _ = r.entities.Remove(id)
 		return 0, nil
 	}
@@ -4561,6 +4570,7 @@ func (r *sharedWorldRegistry) Leave(id uint64) {
 	_, _ = r.entities.Remove(id)
 	delete(r.lastKnownCharacters, id)
 	delete(r.sessionLogins, id)
+	delete(r.sessionChannels, id)
 	if ok {
 		visibilityDiff := r.scopesLocked().LeaveVisibilityDiff(currentCharacter)
 		removeRaw := encodeCharacterDeleteFrame(currentCharacter)
@@ -7062,8 +7072,20 @@ func (r *sharedWorldRegistry) EnqueueToOtherSessionsInEmpire(originID uint64, or
 	r.mu.Lock()
 	defer r.mu.Unlock()
 
+	// Sessions with no recorded channel predate the sidecar and belong to the
+	// bootstrap channel, not an arbitrary remote channel.
+	channel := func(id uint64) uint8 {
+		if idChannel := r.sessionChannels[id]; idChannel != 0 {
+			return idChannel
+		}
+		return accountstore.DefaultLocalChannelID
+	}
+	local := r.topology.LocalChannelID()
+	if channel(originID) != local {
+		return
+	}
 	for _, target := range r.scopesLocked().ShoutTargets(originID, origin) {
-		if characterAtBootstrapHPFloor(target.Character) {
+		if channel(target.Entity.ID) != local || characterAtBootstrapHPFloor(target.Character) {
 			continue
 		}
 		r.enqueueToEntityLocked(target.Entity.ID, frames)

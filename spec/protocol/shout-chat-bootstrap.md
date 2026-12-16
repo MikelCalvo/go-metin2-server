@@ -6,9 +6,9 @@ The goal of this slice is narrow:
 - reuse the existing `CHAT` / `GC_CHAT` packet family
 - accept `CHAT_TYPE_SHOUT` in `GAME`
 - echo one deterministic `GC_CHAT` shout delivery back to the sender
-- queue the same `GC_CHAT` shout delivery to the other connected bootstrap sessions in the same empire
+- queue the same `GC_CHAT` shout delivery to the other connected bootstrap sessions in the same local channel and the same non-zero empire
 - keep still-connected zero-HP post-floor player-death owners out of that queued shout recipient set
-- avoid broadening the slice into real map/channel/range shout semantics yet
+- do not add map, range, cooldown or anti-spam rules in this slice
 
 ## Covered packets
 
@@ -27,9 +27,9 @@ The current bootstrap runtime behavior is:
    - `empire = 0`
    - `message = "PlayerName : original message"`
 4. player B receives that `GC_CHAT` delivery directly as the sender echo
-5. if player A is still connected, belongs to the same empire, and is still shout-deliverable, player A receives the same `GC_CHAT` delivery through the queued server-frame path
+5. if player A is still connected, belongs to the same local channel and non-zero empire, and is still shout-deliverable, player A receives the same `GC_CHAT` delivery through the queued server-frame path, even on a different map
 6. if player A is still connected and still belongs to the same empire but has already reached the currently owned retaliation-driven `0`-HP floor, queued shout delivery is skipped instead while player B still keeps the normal self echo
-7. peers in other empires do not receive that delivery
+7. peers in other empires or channels do not receive that delivery; missing channel state defaults to the already-owned local channel 1
 
 ## Optional per-session cooldown
 
@@ -50,23 +50,20 @@ The runtime implements the frozen behavior below. See [runtime configuration](..
 
 ## Bootstrap simplification
 
-This slice now uses empire as its first real shout scope boundary.
-
-That is still a temporary bootstrap policy only.
-It is not yet a claim that real channel, map, or range-based shout semantics already exist.
+This process owns channel 1 and rejects persisted characters assigned elsewhere; there is no cross-process routing. Channel and non-zero empire constrain this bootstrap fanout, not map or distance.
 
 ## Current scope
 
 This slice freezes:
 - `CHAT_TYPE_SHOUT` acceptance in `GAME`
-- sender echo plus queued fanout to other connected bootstrap sessions in the same empire
+- sender echo plus queued fanout to other connected bootstrap sessions in the same local channel and non-zero empire
 - still-connected zero-HP post-floor player-death owners are temporarily excluded from that queued recipient set
-- no queued fanout to peers in other empires
+- no queued fanout to peers in other empires or channels
 - reuse of the same `GC_CHAT` payload shape already used for local chat
 - `Name : message` formatting in the payload text
 
 It does not yet freeze:
-- real shout range rules beyond the current empire boundary
-- channel or map scoping
+- real shout range rules beyond the current channel and empire boundary
+- map scoping
 - broader anti-spam rules beyond the optional cooldown contract
 - operator/notice distinctions
