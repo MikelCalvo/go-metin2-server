@@ -3051,7 +3051,7 @@ func TestGameSessionFlowItemUseStaleAfterReclaimIsSelfLocalOnly(t *testing.T) {
 		Name:      "Template Potion",
 		Stackable: true,
 		MaxCount:  200,
-		UseEffect: &itemcatalog.UseEffect{PointType: bootstrapPlayerPointType, PointIndex: bootstrapPlayerPointValueIndex, PointDelta: 50, Message: "stale template consume"},
+		UseEffect: &itemcatalog.UseEffect{PointType: bootstrapPlayerPointType, PointIndex: bootstrapPlayerPointValueIndex, PointDelta: 50, Message: "stale template consume", SpecialEffectType: effectproto.SpecialEffectHPUpRed},
 	}})
 	runtime, err := newGameRuntimeWithStoresAndTransferTriggersAndItemStore(config.Service{LegacyAddr: ":13000", PublicAddr: "127.0.0.1"}, ticketStore, accounts, nil, nil, itemStore, nil)
 	if err != nil {
@@ -3063,13 +3063,27 @@ func TestGameSessionFlowItemUseStaleAfterReclaimIsSelfLocalOnly(t *testing.T) {
 	issuePeerTicket(t, ticketStore, "item-use-stale", 0x5050504e, owner)
 	replacementFlow, _ := enterGameWithLoginTicket(t, runtime.SessionFactory(), "item-use-stale", 0x5050504e)
 	defer closeSessionFlow(t, replacementFlow)
+	watcher := peerVisibilityCharacter("StaleFXWatcher", 0x0103094d, 0x0204094d, 1200, 2200, 0, 102, 202)
+	watcherPending := newPendingServerFrames()
+	watcherID, _ := runtime.sharedWorld.Join(watcher, watcherPending, nil)
+	if watcherID == 0 {
+		t.Fatal("could not join stale-use watcher")
+	}
+	defer runtime.sharedWorld.Leave(watcherID)
+	_ = watcherPending.flush()
 
 	staleOut, err := staleFlow.HandleClientFrame(decodeSingleFrame(t, itemproto.EncodeClientUse(itemproto.ClientUsePacket{Position: itemproto.InventoryPosition(5)})))
 	if err != nil {
 		t.Fatalf("unexpected stale item-use packet error: %v", err)
 	}
-	if len(staleOut) != 4 {
-		t.Fatalf("expected stale item-use to emit self-local use echo, point change, item update, and info chat only, got %d", len(staleOut))
+	if len(staleOut) != 5 {
+		t.Fatalf("expected stale item-use self-local burst with effect, got %d", len(staleOut))
+	}
+	if q := watcherPending.flush(); len(q) != 0 {
+		t.Fatalf("stale item-use queued %d peer frames", len(q))
+	}
+	if special, err := effectproto.DecodeSpecial(decodeSingleFrame(t, staleOut[3])); err != nil || special.Type != effectproto.SpecialEffectHPUpRed || special.VID != owner.VID {
+		t.Fatalf("unexpected stale self effect %+v: %v", special, err)
 	}
 	if useEcho, err := itemproto.DecodeUse(decodeSingleFrame(t, staleOut[0])); err != nil || useEcho.Position != itemproto.InventoryPosition(5) || useEcho.Vnum != 27001 {
 		t.Fatalf("unexpected stale item-use echo: %+v err=%v", useEcho, err)
@@ -3088,7 +3102,7 @@ func TestGameSessionFlowItemUseStaleAfterReclaimIsSelfLocalOnly(t *testing.T) {
 	if staleItemSet.Position != itemproto.InventoryPosition(5) || staleItemSet.Count != 2 {
 		t.Fatalf("unexpected stale item-use item update: %+v", staleItemSet)
 	}
-	staleInfoChat, err := chatproto.DecodeChatDelivery(decodeSingleFrame(t, staleOut[3]))
+	staleInfoChat, err := chatproto.DecodeChatDelivery(decodeSingleFrame(t, staleOut[4]))
 	if err != nil {
 		t.Fatalf("decode stale item-use info chat: %v", err)
 	}
@@ -3113,8 +3127,11 @@ func TestGameSessionFlowItemUseStaleAfterReclaimIsSelfLocalOnly(t *testing.T) {
 	if err != nil {
 		t.Fatalf("unexpected replacement item-use packet error: %v", err)
 	}
-	if len(replacementOut) != 4 {
+	if len(replacementOut) != 5 {
 		t.Fatalf("expected replacement owner to still see original partial-stack item-use after stale local use, got %d frames", len(replacementOut))
+	}
+	if q := watcherPending.flush(); len(q) != 1 {
+		t.Fatalf("replacement item-use queued %d peer frames", len(q))
 	}
 	replacementItemSet, err := itemproto.DecodeUpdate(decodeSingleFrame(t, replacementOut[2]))
 	if err != nil {

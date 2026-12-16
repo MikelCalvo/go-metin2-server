@@ -6980,9 +6980,18 @@ func newGameRuntimeWithOptionalGroundSQL(cfg config.Service, store loginticket.S
 			if !ownsLiveSharedWorldSession() {
 				return gameflow.ItemUseResult{Accepted: true, Frames: frames}
 			}
+			// The effect is the penultimate self frame, after any quickslot sync.
+			// Reuse those exact bytes only after the authoritative commit succeeds.
+			var peerEffect []byte
+			if emitUseEcho && !player.IsOwnedWornItemUseCell(slot) && useResult.SpecialEffectType != 0 {
+				peerEffect = frames[len(frames)-2]
+			}
 			frames, ok = commitSelectedPointBearingItemMutationFrames(selectedPlayer, previousSelected, frames, nil)
 			if !ok {
 				return gameflow.ItemUseResult{Accepted: false}
+			}
+			if len(peerEffect) != 0 && ownsLiveSharedWorldSession() {
+				sharedWorld.EnqueueToVisibleSessions(sharedWorldID, selectedPlayer.LiveCharacter(), [][]byte{peerEffect})
 			}
 			frames = prependExchangeCloseFrame(frames)
 			return gameflow.ItemUseResult{Accepted: true, Frames: frames}
