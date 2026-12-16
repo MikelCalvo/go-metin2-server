@@ -1,6 +1,7 @@
 package minimal
 
 import (
+	"errors"
 	"path/filepath"
 	"reflect"
 	"testing"
@@ -17,9 +18,68 @@ import (
 	itemproto "github.com/MikelCalvo/go-metin2-server/internal/proto/item"
 	quickslotproto "github.com/MikelCalvo/go-metin2-server/internal/proto/quickslot"
 	worldproto "github.com/MikelCalvo/go-metin2-server/internal/proto/world"
+	"github.com/MikelCalvo/go-metin2-server/internal/safeboxstore"
 	"github.com/MikelCalvo/go-metin2-server/internal/staticstore"
 	"github.com/MikelCalvo/go-metin2-server/internal/worldruntime"
 )
+
+type splitFailSafebox struct{ safeboxstore.Store }
+
+func (s splitFailSafebox) Load() (safeboxstore.Snapshot, error) {
+	return safeboxstore.Snapshot{}, errors.New("test safebox read failure")
+}
+
+type splitFailMall struct{ safeboxstore.MallStore }
+
+func (s splitFailMall) Load() (safeboxstore.MallSnapshot, error) {
+	return safeboxstore.MallSnapshot{}, errors.New("test mall read failure")
+}
+
+func TestInventoryMoveStoreReadFailureOnlyBlocksSplit(t *testing.T) {
+	for _, store := range []string{"safebox", "mall"} {
+		for _, tc := range []struct {
+			name     string
+			to       uint16
+			count    uint8
+			accepted bool
+		}{{"whole", 6, 5, true}, {"swap", 7, 5, true}, {"whole-merge", 8, 5, true}, {"partial-merge", 8, 2, true}, {"split", 6, 2, false}} {
+			t.Run(store+"/"+tc.name, func(t *testing.T) {
+				tickets := loginticket.NewFileStore(t.TempDir())
+				accounts := accountstore.NewFileStore(t.TempDir())
+				owner := peerVisibilityCharacter("ReadFailure", 0x01030bee, 0x02040bee, 1100, 2100, 0, 101, 201)
+				owner.Inventory = []inventory.ItemInstance{{ID: 4000, Vnum: 27001, Count: 5, Slot: 5}, {ID: 4001, Vnum: 27002, Count: 1, Slot: 7}, {ID: 4002, Vnum: 27001, Count: 3, Slot: 8}}
+				const login = "read-failure"
+				issuePeerTicket(t, tickets, login, 0x70707bee, owner)
+				if err := accounts.Save(accountstore.Account{Login: login, Empire: owner.Empire, Characters: cloneCharacters([]loginticket.Character{owner})}); err != nil {
+					t.Fatal(err)
+				}
+				items := newItemTemplateStore(t, []itemcatalog.Template{{Vnum: 27001, Name: "Potion", Stackable: true, MaxCount: 200}, {Vnum: 27002, Name: "Other", Stackable: true, MaxCount: 200}})
+				runtime, err := newGameRuntimeWithStoresAndTransferTriggersAndItemStore(config.Service{LegacyAddr: ":13000", PublicAddr: "127.0.0.1"}, tickets, accounts, nil, nil, items, nil)
+				if err != nil {
+					t.Fatal(err)
+				}
+				flow, _ := enterGameWithLoginTicket(t, runtime.SessionFactory(), login, 0x70707bee)
+				defer closeSessionFlow(t, flow)
+				if store == "safebox" {
+					runtime.safeboxStore = splitFailSafebox{runtime.safeboxStore}
+				} else {
+					runtime.mallStore = splitFailMall{runtime.mallStore}
+				}
+				out, err := flow.HandleClientFrame(decodeSingleFrame(t, itemproto.EncodeClientMove(itemproto.ClientMovePacket{Source: itemproto.InventoryPosition(5), Destination: itemproto.InventoryPosition(tc.to), Count: tc.count})))
+				if err != nil {
+					t.Fatal(err)
+				}
+				if (len(out) > 0) != tc.accepted {
+					t.Fatalf("accepted=%v, got %d frames", tc.accepted, len(out))
+				}
+				if !tc.accepted {
+					assertExchangeAccountUnchanged(t, accounts, login, owner, "failed split")
+					assertExchangeLiveStateUnchanged(t, runtime, owner, "failed split")
+				}
+			})
+		}
+	}
+}
 
 func TestGameRuntimeItemMoveRetargetsSourceItemQuickslotAndDeletesStaleDestinationBinding(t *testing.T) {
 	ticketStore := loginticket.NewFileStore(t.TempDir())
@@ -3859,6 +3919,245 @@ func TestGameRuntimeItemMoveEquipSaveFailureRollsBackLiveMutation(t *testing.T) 
 	}
 }
 
+func TestGameRuntimeBeltItemMovePartialSplit(t *testing.T) {
+	ticketStore := loginticket.NewFileStore(t.TempDir())
+	accounts := accountstore.NewFileStore(t.TempDir())
+	owner := peerVisibilityCharacter("BeltSplit", 0x01030be4, 0x02040be4, 1100, 2100, 0, 101, 201)
+	owner.Inventory = []inventory.ItemInstance{{ID: 4000, Vnum: 27001, Count: 2, Slot: 5}}
+	owner.Quickslots = []loginticket.Quickslot{{Position: 2, Type: quickslotproto.TypeItem, Slot: 5}, {Position: 3, Type: quickslotproto.TypeSkill, Slot: 3}}
+	login := "belt-split"
+	issuePeerTicket(t, ticketStore, login, 0x70707be4, owner)
+	if err := accounts.Save(accountstore.Account{Login: login, Empire: owner.Empire, Characters: cloneCharacters([]loginticket.Character{owner})}); err != nil {
+		t.Fatal(err)
+	}
+	itemStore := newItemTemplateStore(t, []itemcatalog.Template{{Vnum: 27001, Name: "Potion", Stackable: true, MaxCount: 200}})
+	runtime, err := newGameRuntimeWithStoresAndTransferTriggersAndItemStore(config.Service{LegacyAddr: ":13000", PublicAddr: "127.0.0.1"}, ticketStore, accounts, nil, nil, itemStore, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	sockets := inventory.SocketValues{7, 0, 9}
+	attributes := inventory.AttributeValues{{Type: 1, Value: 25}}
+	runtime.SeedBeltCellsForTest(login, owner.ID, map[uint8]inventory.ItemInstance{0: {ID: 2907, Vnum: 27001, Count: 5, Slot: 0, Sockets: &sockets, Attributes: &attributes}, 1: {ID: 3500, Vnum: 27001, Count: 1, Slot: 1}})
+	flow, _ := enterGameWithLoginTicket(t, runtime.SessionFactory(), login, 0x70707be4)
+	defer closeSessionFlow(t, flow)
+	move := func(to uint16, count uint8) [][]byte {
+		out, err := flow.HandleClientFrame(decodeSingleFrame(t, itemproto.EncodeClientMove(itemproto.ClientMovePacket{Source: itemproto.BeltPosition(0), Destination: itemproto.BeltPosition(to), Count: count})))
+		if err != nil {
+			t.Fatal(err)
+		}
+		return out
+	}
+	if out := move(3, 2); len(out) != 0 {
+		t.Fatalf("closed belt: %d frames", len(out))
+	}
+	_, err = flow.HandleClientFrame(decodeSingleFrame(t, chatproto.EncodeClientChat(chatproto.ClientChatPacket{Type: chatproto.ChatTypeTalking, Message: "/open_belt"})))
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, tc := range []struct {
+		to    uint16
+		count uint8
+	}{{1, 2}, {3, 6}} {
+		if out := move(tc.to, tc.count); len(out) != 0 {
+			t.Fatalf("invalid move %+v: %d frames", tc, len(out))
+		}
+	}
+	template := runtime.itemTemplates[27001]
+	template.AntiStack = true
+	runtime.itemTemplates[27001] = template
+	if out := move(3, 2); len(out) != 0 {
+		t.Fatalf("anti-stack split: %d frames", len(out))
+	}
+	template.AntiStack = false
+	runtime.itemTemplates[27001] = template
+	out := move(3, 2)
+	if len(out) != 2 {
+		t.Fatalf("split: got %d frames", len(out))
+	}
+	for i, want := range []struct {
+		slot  uint16
+		count uint8
+	}{{0, 3}, {3, 2}} {
+		got, err := itemproto.DecodeSet(decodeSingleFrame(t, out[i]))
+		if err != nil || got.Position != itemproto.BeltPosition(want.slot) || got.Count != want.count || got.Vnum != 27001 {
+			t.Fatalf("frame %d: %+v, %v", i, got, err)
+		}
+	}
+	cells := runtime.beltCellsForCharacter(login, owner.ID)
+	if len(cells) != 3 || cells[0].ID != 2907 || cells[0].Count != 3 || cells[3].ID != 4001 || cells[3].Count != 2 || cells[3].Slot != 3 {
+		t.Fatalf("split identities: %+v", cells)
+	}
+	if cells[0].Sockets == nil || cells[3].Sockets == nil || *cells[0].Sockets != sockets || *cells[3].Sockets != sockets || cells[0].Attributes == nil || cells[3].Attributes == nil || *cells[0].Attributes != attributes || *cells[3].Attributes != attributes {
+		t.Fatalf("split presence: %+v", cells)
+	}
+	*cells[3].Sockets = inventory.SocketValues{}
+	*cells[3].Attributes = inventory.AttributeValues{}
+	if *cells[0].Sockets != sockets || *cells[0].Attributes != attributes || *runtime.beltCellsForCharacter(login, owner.ID)[3].Sockets != sockets {
+		t.Fatal("split presence aliases another cell or stored snapshot")
+	}
+	assertExchangeAccountUnchanged(t, accounts, login, owner, "belt split")
+	assertExchangeLiveStateUnchanged(t, runtime, owner, "belt split")
+	if queued := flushServerFrames(t, flow); len(queued) != 0 {
+		t.Fatalf("queued frames: %d", len(queued))
+	}
+	reopen, err := flow.HandleClientFrame(decodeSingleFrame(t, chatproto.EncodeClientChat(chatproto.ClientChatPacket{Type: chatproto.ChatTypeTalking, Message: "/open_belt"})))
+	if err != nil || len(reopen) != 3 {
+		t.Fatalf("reopen: %d frames, %v", len(reopen), err)
+	}
+	for i, want := range []struct {
+		slot  uint16
+		count uint8
+	}{{0, 3}, {1, 1}, {3, 2}} {
+		got, err := itemproto.DecodeSet(decodeSingleFrame(t, reopen[i]))
+		if err != nil || got.Position != itemproto.BeltPosition(want.slot) || got.Count != want.count {
+			t.Fatalf("reopen %d: %+v, %v", i, got, err)
+		}
+	}
+	_, err = flow.HandleClientFrame(decodeSingleFrame(t, chatproto.EncodeClientChat(chatproto.ClientChatPacket{Type: chatproto.ChatTypeTalking, Message: "/close_belt"})))
+	if err != nil {
+		t.Fatal(err)
+	}
+	out, err = flow.HandleClientFrame(decodeSingleFrame(t, itemproto.EncodeClientMove(itemproto.ClientMovePacket{Source: itemproto.InventoryPosition(5), Destination: itemproto.InventoryPosition(6), Count: 1})))
+	if err != nil || len(out) != 2 {
+		t.Fatalf("inventory split: %d frames, %v", len(out), err)
+	}
+	snapshot, ok := runtime.InventorySnapshot(owner.Name)
+	if !ok || len(snapshot.Inventory) != 2 {
+		t.Fatalf("inventory split snapshot: %+v", snapshot)
+	}
+	beltID := runtime.beltCellsForCharacter(login, owner.ID)[3].ID
+	for _, item := range snapshot.Inventory {
+		if item.ID == beltID {
+			t.Fatalf("duplicate ID across inventory and belt: %d", beltID)
+		}
+	}
+	_, err = flow.HandleClientFrame(decodeSingleFrame(t, chatproto.EncodeClientChat(chatproto.ClientChatPacket{Type: chatproto.ChatTypeTalking, Message: "/open_belt"})))
+	if err != nil {
+		t.Fatal(err)
+	}
+	out = move(4, 1)
+	if len(out) != 2 {
+		t.Fatalf("second belt split: %d frames", len(out))
+	}
+	newBeltID := runtime.beltCellsForCharacter(login, owner.ID)[4].ID
+	for _, item := range snapshot.Inventory {
+		if item.ID == newBeltID {
+			t.Fatalf("duplicate ID after inventory then belt split: %d", newBeltID)
+		}
+	}
+}
+
+func TestGameRuntimeBeltSplitSafeboxSequentialIdentity(t *testing.T) {
+	tickets := loginticket.NewFileStore(t.TempDir())
+	accounts := accountstore.NewFileStore(t.TempDir())
+	owner := peerVisibilityCharacter("BeltSafeIdentity", 0x01030be5, 0x02040be5, 1100, 2100, 0, 101, 201)
+	owner.Inventory = []inventory.ItemInstance{{ID: 4000, Vnum: 27001, Count: 5, Slot: 5}}
+	const login = "belt-safe-identity"
+	issuePeerTicket(t, tickets, login, 0x70707be5, owner)
+	if err := accounts.Save(accountstore.Account{Login: login, Empire: owner.Empire, Characters: cloneCharacters([]loginticket.Character{owner})}); err != nil {
+		t.Fatal(err)
+	}
+	items := newItemTemplateStore(t, []itemcatalog.Template{{Vnum: 27001, Name: "Potion", Stackable: true, MaxCount: 200}})
+	runtime, err := newGameRuntimeWithStoresAndTransferTriggersAndItemStore(config.Service{LegacyAddr: ":13000", PublicAddr: "127.0.0.1"}, tickets, accounts, nil, nil, items, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	runtime.SeedBeltCellsForTest(login, owner.ID, map[uint8]inventory.ItemInstance{0: {ID: 3999, Vnum: 27001, Count: 5, Slot: 0}})
+	flow, _ := enterGameWithLoginTicket(t, runtime.SessionFactory(), login, 0x70707be5)
+	defer closeSessionFlow(t, flow)
+	command := func(s string) {
+		t.Helper()
+		if _, err := flow.HandleClientFrame(decodeSingleFrame(t, chatproto.EncodeClientChat(chatproto.ClientChatPacket{Type: chatproto.ChatTypeTalking, Message: s}))); err != nil {
+			t.Fatal(err)
+		}
+	}
+	send := func(raw []byte, n int) {
+		t.Helper()
+		out, err := flow.HandleClientFrame(decodeSingleFrame(t, raw))
+		if err != nil || len(out) != n {
+			t.Fatalf("frames %d want %d err %v", len(out), n, err)
+		}
+	}
+	command("/open_safebox")
+	send(itemproto.EncodeClientSafeboxCheckin(itemproto.ClientSafeboxCheckinPacket{SafeSlot: 0, Position: itemproto.InventoryPosition(5)}), 2)
+	command("/close_safebox")
+	command("/open_belt")
+	send(itemproto.EncodeClientMove(itemproto.ClientMovePacket{Source: itemproto.BeltPosition(0), Destination: itemproto.BeltPosition(1), Count: 2}), 2)
+	beltID := runtime.beltCellsForCharacter(login, owner.ID)[1].ID
+	if beltID == 4000 {
+		t.Fatalf("belt split collided with closed safebox source: %d", beltID)
+	}
+	command("/close_belt")
+	command("/open_safebox")
+	send(itemproto.EncodeClientSafeboxItemMove(itemproto.ClientSafeboxItemMovePacket{Source: itemproto.Position{WindowType: itemproto.WindowSafebox, Cell: 0}, Destination: itemproto.Position{WindowType: itemproto.WindowSafebox, Cell: 1}, Count: 2}), 2)
+	snapshot, err := safeboxstore.LoadOrEmpty(runtime.safeboxStore)
+	if err != nil {
+		t.Fatal(err)
+	}
+	cells := safeboxstore.CharacterCells(snapshot, login, owner.ID)
+	if cells[1].ID == beltID {
+		t.Fatalf("sequential safebox/belt duplicate ID %d", beltID)
+	}
+	command("/close_safebox")
+	command("/open_belt")
+	send(itemproto.EncodeClientMove(itemproto.ClientMovePacket{Source: itemproto.BeltPosition(0), Destination: itemproto.BeltPosition(2), Count: 1}), 2)
+	beltID = runtime.beltCellsForCharacter(login, owner.ID)[2].ID
+	for _, item := range cells {
+		if item.ID == beltID {
+			t.Fatalf("safebox then belt duplicate ID %d", beltID)
+		}
+	}
+}
+
+func TestGameRuntimeBeltSplitClosedMallIdentity(t *testing.T) {
+	tickets := loginticket.NewFileStore(t.TempDir())
+	accounts := accountstore.NewFileStore(t.TempDir())
+	owner := peerVisibilityCharacter("BeltMallIdentity", 0x01030be6, 0x02040be6, 1100, 2100, 0, 101, 201)
+	owner.Inventory = []inventory.ItemInstance{{ID: 4000, Vnum: 27001, Count: 3, Slot: 5}}
+	const login = "belt-mall-identity"
+	issuePeerTicket(t, tickets, login, 0x70707be6, owner)
+	if err := accounts.Save(accountstore.Account{Login: login, Empire: owner.Empire, Characters: cloneCharacters([]loginticket.Character{owner})}); err != nil {
+		t.Fatal(err)
+	}
+	items := newItemTemplateStore(t, []itemcatalog.Template{{Vnum: 27001, Name: "Potion", Stackable: true, MaxCount: 200}})
+	runtime, err := newGameRuntimeWithStoresAndTransferTriggersAndItemStore(config.Service{LegacyAddr: ":13000", PublicAddr: "127.0.0.1"}, tickets, accounts, nil, nil, items, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	runtime.SeedMallCellsForTest(login, owner.ID, map[uint8]inventory.ItemInstance{0: {ID: 5000, Vnum: 27001, Count: 1, Slot: 0}})
+	runtime.SeedBeltCellsForTest(login, owner.ID, map[uint8]inventory.ItemInstance{0: {ID: 3999, Vnum: 27001, Count: 3, Slot: 0}})
+	flow, _ := enterGameWithLoginTicket(t, runtime.SessionFactory(), login, 0x70707be6)
+	defer closeSessionFlow(t, flow)
+	_, err = flow.HandleClientFrame(decodeSingleFrame(t, chatproto.EncodeClientChat(chatproto.ClientChatPacket{Type: chatproto.ChatTypeTalking, Message: "/open_belt"})))
+	if err != nil {
+		t.Fatal(err)
+	}
+	out, err := flow.HandleClientFrame(decodeSingleFrame(t, itemproto.EncodeClientMove(itemproto.ClientMovePacket{Source: itemproto.BeltPosition(0), Destination: itemproto.BeltPosition(1), Count: 1})))
+	if err != nil || len(out) != 2 {
+		t.Fatalf("belt split: %d %v", len(out), err)
+	}
+	if id := runtime.beltCellsForCharacter(login, owner.ID)[1].ID; id <= 5000 {
+		t.Fatalf("belt allocated reserved mall ID or below: %d", id)
+	}
+	_, err = flow.HandleClientFrame(decodeSingleFrame(t, chatproto.EncodeClientChat(chatproto.ClientChatPacket{Type: chatproto.ChatTypeTalking, Message: "/close_belt"})))
+	if err != nil {
+		t.Fatal(err)
+	}
+	out, err = flow.HandleClientFrame(decodeSingleFrame(t, itemproto.EncodeClientMove(itemproto.ClientMovePacket{Source: itemproto.InventoryPosition(5), Destination: itemproto.InventoryPosition(6), Count: 1})))
+	if err != nil || len(out) != 2 {
+		t.Fatalf("inventory split: %d %v", len(out), err)
+	}
+	snapshot, ok := runtime.InventorySnapshot(owner.Name)
+	if !ok || len(snapshot.Inventory) != 2 {
+		t.Fatalf("inventory snapshot: %+v", snapshot)
+	}
+	for _, item := range snapshot.Inventory {
+		if item.Slot == 6 && item.ID <= 5001 {
+			t.Fatalf("inventory ID not reserved: %d", item.ID)
+		}
+	}
+}
+
 func TestGameRuntimeBeltItemMoveWhileOpenRelocatesWholeStack(t *testing.T) {
 	ticketStore := loginticket.NewFileStore(t.TempDir())
 	accounts := accountstore.NewFileStore(t.TempDir())
@@ -4116,6 +4415,13 @@ func TestGameRuntimeBeltItemMoveFailsClosedAtDeathFloorWithoutMutation(t *testin
 	}
 
 	drivePracticeMobOwnerToBootstrapHPFloor(t, flow, owner, targetVID)
+
+	partialOut, err := flow.HandleClientFrame(decodeSingleFrame(t, itemproto.EncodeClientMove(itemproto.ClientMovePacket{
+		Source: itemproto.BeltPosition(0), Destination: itemproto.BeltPosition(3), Count: 1,
+	})))
+	if err != nil || len(partialOut) != 0 {
+		t.Fatalf("post-floor partial belt split: %d frames, %v", len(partialOut), err)
+	}
 
 	out, err := flow.HandleClientFrame(decodeSingleFrame(t, itemproto.EncodeClientMove(itemproto.ClientMovePacket{
 		Source:      itemproto.BeltPosition(0),

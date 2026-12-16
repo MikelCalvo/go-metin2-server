@@ -5415,6 +5415,47 @@ func newGameRuntimeWithOptionalGroundSQL(cfg config.Service, store loginticket.S
 			runtime.beltSeedCells[key] = cloned
 			return nil
 		}
+		// Split identities must avoid all stores even when their windows are closed.
+		// Store read failures fail closed rather than treating missing data as empty.
+		reservedSplitIDFloor := func(selected *player.Runtime) (uint64, bool) {
+			if runtime == nil || selected == nil || !hasTicket {
+				return 0, false
+			}
+			id := selected.LiveCharacter().ID
+			var floor uint64
+			include := func(cells map[uint8]inventory.ItemInstance) {
+				for _, item := range cells {
+					if item.ID > floor {
+						floor = item.ID
+					}
+				}
+			}
+			include(runtime.beltCellsForCharacter(sessionTicket.Login, id))
+			include(activeBeltItems)
+			include(activeSafeboxItems)
+			include(activeMallItems)
+			if runtime.safeboxStore != nil {
+				runtime.safeboxPersistMu.Lock()
+				snapshot, err := safeboxstore.LoadOrEmpty(runtime.safeboxStore)
+				runtime.safeboxPersistMu.Unlock()
+				if err != nil {
+					return 0, false
+				}
+				include(safeboxstore.CharacterCells(snapshot, sessionTicket.Login, id))
+			}
+			if runtime.mallStore != nil {
+				runtime.mallPersistMu.Lock()
+				snapshot, err := safeboxstore.LoadMallOrEmpty(runtime.mallStore)
+				runtime.mallPersistMu.Unlock()
+				if err != nil {
+					return 0, false
+				}
+				include(safeboxstore.MallCharacterCells(snapshot, sessionTicket.Login, id))
+			} else {
+				include(runtime.mallCellsForCharacter(sessionTicket.Login, id))
+			}
+			return floor, true
+		}
 		executeOpenBeltWindowItemMove := func(packet itemproto.ClientMovePacket, selectedPlayer *player.Runtime) gameflow.ItemMoveResult {
 			if selectedPlayer == nil || !hasActiveBeltOpen {
 				return gameflow.ItemMoveResult{Accepted: false}
@@ -5444,11 +5485,53 @@ func newGameRuntimeWithOptionalGroundSQL(cfg config.Service, store loginticket.S
 			if err := sourceItem.Validate(); err != nil {
 				return gameflow.ItemMoveResult{Accepted: false}
 			}
-			if packet.Count != 0 && uint16(packet.Count) != sourceItem.Count {
+			if uint16(packet.Count) > sourceItem.Count {
 				return gameflow.ItemMoveResult{Accepted: false}
 			}
 			if _, destinationOccupied := activeBeltItems[destinationSlot]; destinationOccupied {
 				return gameflow.ItemMoveResult{Accepted: false}
+			}
+			if packet.Count != 0 && uint16(packet.Count) < sourceItem.Count {
+				if !template.Stackable || template.AntiStack || template.AntiGet || template.AntiDrop || template.AntiGive || template.AntiSell || template.EquipSlot != "" || !selectedPlayer.CanUseTemplate(template) {
+					return gameflow.ItemMoveResult{Accepted: false}
+				}
+				count := uint16(packet.Count)
+				floor, available := reservedSplitIDFloor(selectedPlayer)
+				if !available {
+					return gameflow.ItemMoveResult{Accepted: false}
+				}
+				nextID := nextSafeboxSplitItemID(selectedPlayer, activeBeltItems)
+				if nextID != 0 && nextID <= floor {
+					if floor == ^uint64(0) {
+						return gameflow.ItemMoveResult{Accepted: false}
+					}
+					nextID = floor + 1
+				}
+				remainder, ok := safeboxPartialSplitRemainderItem(sourceItem, count)
+				if !ok {
+					return gameflow.ItemMoveResult{Accepted: false}
+				}
+				split, ok := safeboxPartialSplitDestinationItem(sourceItem, nextID, count, inventory.SlotIndex(destinationSlot))
+				if !ok {
+					return gameflow.ItemMoveResult{Accepted: false}
+				}
+				sourceFrame, err := encodeBootstrapItemFrameWithTemplates(itemproto.BeltPosition(uint16(sourceSlot)), remainder, runtime.itemTemplates)
+				if err != nil {
+					return gameflow.ItemMoveResult{Accepted: false}
+				}
+				destinationFrame, err := encodeBootstrapItemFrameWithTemplates(itemproto.BeltPosition(uint16(destinationSlot)), split, runtime.itemTemplates)
+				if err != nil {
+					return gameflow.ItemMoveResult{Accepted: false}
+				}
+				activeBeltItems[sourceSlot] = remainder
+				activeBeltItems[destinationSlot] = split
+				if err := persistActiveBeltCells(selectedPlayer); err != nil {
+					delete(activeBeltItems, destinationSlot)
+					activeBeltItems[sourceSlot] = sourceItem
+					_ = persistActiveBeltCells(selectedPlayer)
+					return gameflow.ItemMoveResult{Accepted: false}
+				}
+				return gameflow.ItemMoveResult{Accepted: true, Frames: [][]byte{sourceFrame, destinationFrame}}
 			}
 			resultItem, ok := safeboxWholeStackRelocateItem(sourceItem, inventory.SlotIndex(destinationSlot))
 			if !ok {
@@ -9430,7 +9513,17 @@ func newGameRuntimeWithOptionalGroundSQL(cfg config.Service, store loginticket.S
 						if !ok {
 							return gameflow.SafeboxItemMoveResult{Accepted: false}
 						}
+						floor, available := reservedSplitIDFloor(selectedPlayer)
+						if !available {
+							return gameflow.SafeboxItemMoveResult{Accepted: false}
+						}
 						nextID := nextSafeboxSplitItemID(selectedPlayer, activeSafeboxItems)
+						if nextID != 0 && nextID <= floor {
+							if floor == ^uint64(0) {
+								return gameflow.SafeboxItemMoveResult{Accepted: false}
+							}
+							nextID = floor + 1
+						}
 						if nextID == 0 {
 							return gameflow.SafeboxItemMoveResult{Accepted: false}
 						}
@@ -9784,7 +9877,27 @@ func newGameRuntimeWithOptionalGroundSQL(cfg config.Service, store loginticket.S
 						moveResult, ok = selectedPlayer.MoveInventoryItemBounded(fromSlot, toSlot, maxCount)
 					} else {
 						moveCount := uint16(packet.Count)
-						moveResult, ok = selectedPlayer.MoveInventoryItemCountBounded(fromSlot, toSlot, moveCount, maxCount)
+						// Only a partial move into an empty slot allocates a new ID.
+						// Other counted moves must not depend on unrelated store reads.
+						var sourceCount uint16
+						var destinationOccupied bool
+						for _, item := range liveInventory {
+							if item.Slot == fromSlot {
+								sourceCount = item.Count
+							}
+							if item.Slot == toSlot {
+								destinationOccupied = true
+							}
+						}
+						var floor uint64
+						if moveCount < sourceCount && !destinationOccupied {
+							var available bool
+							floor, available = reservedSplitIDFloor(selectedPlayer)
+							if !available {
+								return gameflow.ItemMoveResult{Accepted: false}
+							}
+						}
+						moveResult, ok = selectedPlayer.MoveInventoryItemCountBoundedWithReservedIDFloor(fromSlot, toSlot, moveCount, maxCount, floor)
 					}
 					if !ok {
 						return gameflow.ItemMoveResult{Accepted: false}
