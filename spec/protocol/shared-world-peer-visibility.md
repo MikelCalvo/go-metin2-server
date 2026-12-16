@@ -45,6 +45,7 @@ The current bootstrap runtime behavior is:
 11. if player B later becomes newly visible to player C through the owned transfer-driven visibility rebuild after that supported equip/unequip mutation, player C receives that same normal peer-entry burst for player B with those refreshed projected parts
 12. if player B later disconnects and reconnects after that supported equip/unequip mutation while player A remains online and mutually visible, player A receives the normal reconnect peer-entry burst for player B with those same refreshed projected parts
 13. if player B already has a duplicate-live retry session waiting in `LOADING`, later mutates supported equipment on the live owner, then closes that live owner and retries `ENTERGAME` on the waiting session, player A receives the normal retry peer-entry burst for player B with those same refreshed projected parts
+14. on an accepted same-map player `MOVE`, each retained live visible peer receives its existing `MOVE` followed by exactly one `CHANGE_SPEED` for the moving player's VID at bootstrap speed 150; old-only and new-only viewers retain delete and add choreography without that companion. Zero-HP or out-of-visibility peers receive no companion, and rejected or transfer-triggering moves do not fan it out.
 
 ## `CHARACTER_DEL`
 

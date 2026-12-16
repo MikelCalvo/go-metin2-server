@@ -189,7 +189,7 @@ func TestGameSessionFlowAcceptedCharacterPositionEmitsSelfOnlyChangeSpeed(t *tes
 	}
 }
 
-func TestGameSessionFlowSameMapMoveRefreshesOwnerSpeedAfterAckOnly(t *testing.T) {
+func TestGameSessionFlowSameMapMoveRefreshesOwnerAndPeerSpeedAfterAck(t *testing.T) {
 	store := loginticket.NewFileStore(t.TempDir())
 	owner := peerVisibilityCharacter("WalkingOwner", 0x01030181, 0x02040181, 1100, 2100, 0, 101, 201)
 	peer := peerVisibilityCharacter("WalkingPeer", 0x01030182, 0x02040182, 1120, 2100, 0, 102, 202)
@@ -226,9 +226,10 @@ func TestGameSessionFlowSameMapMoveRefreshesOwnerSpeedAfterAckOnly(t *testing.T)
 		t.Fatalf("stable visibility should not queue extra owner frames, got %d", len(queued))
 	}
 	peerQueued := flushServerFrames(t, peerFlow)
-	if len(peerQueued) != 1 {
-		t.Fatalf("expected only peer MOVE_ACK, no peer CHANGE_SPEED, got %d", len(peerQueued))
+	if len(peerQueued) != 2 {
+		t.Fatalf("expected peer MOVE_ACK then CHANGE_SPEED, got %d", len(peerQueued))
 	}
+	assertOperatorPositionChangeSpeed(t, peerQueued[1], owner.VID)
 	peerAck, err := movep.DecodeMoveAck(decodeSingleFrame(t, peerQueued[0]))
 	if err != nil || peerAck.VID != owner.VID || peerAck.X != move.X || peerAck.Y != move.Y {
 		t.Fatalf("unexpected peer MOVE_ACK: %+v, %v", peerAck, err)

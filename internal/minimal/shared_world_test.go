@@ -13783,9 +13783,10 @@ func TestNewGameSessionFactoryQueuesPeerMoveForVisiblePlayers(t *testing.T) {
 	}
 
 	peerMove := flushServerFrames(t, flowOne)
-	if len(peerMove) != 1 {
-		t.Fatalf("expected 1 queued peer move frame, got %d", len(peerMove))
+	if len(peerMove) != 2 {
+		t.Fatalf("expected queued peer move then speed, got %d", len(peerMove))
 	}
+	assertOperatorPositionChangeSpeed(t, peerMove[1], peerTwo.VID)
 	peerAck, err := movep.DecodeMoveAck(decodeSingleFrame(t, peerMove[0]))
 	if err != nil {
 		t.Fatalf("decode peer move ack: %v", err)
@@ -13884,10 +13885,12 @@ func TestNewGameSessionFactorySectorBucketFanoutKeepsFramesAndSwapsViewersAtEdge
 		}
 	}
 	move(1750) // Still in [1600,1800): only the old viewer receives the original MOVE.
-	if frames := flushServerFrames(t, sameFlow); len(frames) != 1 {
-		t.Fatalf("same-sector viewer should receive one move, got %d", len(frames))
+	if frames := flushServerFrames(t, sameFlow); len(frames) != 2 {
+		t.Fatalf("same-sector viewer should receive move and speed, got %d", len(frames))
 	} else if ack, err := movep.DecodeMoveAck(decodeSingleFrame(t, frames[0])); err != nil || ack.VID != mover.VID || ack.X != 1750 || ack.Y != 2850 || ack.Time != 0x11121314 {
 		t.Fatalf("same-sector viewer should keep original move wire, got %+v, %v", ack, err)
+	} else {
+		assertOperatorPositionChangeSpeed(t, frames[1], mover.VID)
 	}
 	if frames := flushServerFrames(t, adjacentFlow); len(frames) != 0 {
 		t.Fatalf("adjacent-sector viewer received pre-crossing move: %d", len(frames))
@@ -13907,10 +13910,12 @@ func TestNewGameSessionFactorySectorBucketFanoutKeepsFramesAndSwapsViewersAtEdge
 		t.Fatalf("mover should lose old peer and gain new peer (delete + three add), got %d", len(frames))
 	}
 	move(1850)
-	if frames := flushServerFrames(t, adjacentFlow); len(frames) != 1 {
-		t.Fatalf("new-sector viewer should receive subsequent move, got %d", len(frames))
+	if frames := flushServerFrames(t, adjacentFlow); len(frames) != 2 {
+		t.Fatalf("new-sector viewer should receive subsequent move and speed, got %d", len(frames))
 	} else if ack, err := movep.DecodeMoveAck(decodeSingleFrame(t, frames[0])); err != nil || ack.VID != mover.VID || ack.X != 1850 {
 		t.Fatalf("new-sector move should keep existing wire, got %+v, %v", ack, err)
+	} else {
+		assertOperatorPositionChangeSpeed(t, frames[1], mover.VID)
 	}
 	for name, flow := range map[string]service.SessionFlow{"old sector": sameFlow, "other map": otherMapFlow} {
 		if frames := flushServerFrames(t, flow); len(frames) != 0 {
@@ -13959,9 +13964,10 @@ func TestRadiusAOIRetainedMoveAcrossNegativeSectorEdge(t *testing.T) {
 	}
 	for name, flow := range map[string]service.SessionFlow{"left": leftFlow, "right": rightFlow} {
 		frames := flushServerFrames(t, flow)
-		if len(frames) != 1 {
-			t.Fatalf("%s retained viewer: expected move, got %d frames", name, len(frames))
+		if len(frames) != 2 {
+			t.Fatalf("%s retained viewer: expected move and speed, got %d frames", name, len(frames))
 		}
+		assertOperatorPositionChangeSpeed(t, frames[1], mover.VID)
 		ack, err := movep.DecodeMoveAck(decodeSingleFrame(t, frames[0]))
 		if err != nil || ack.VID != mover.VID || ack.X != 1 || ack.Y != -201 || ack.Time != 0x11121314 {
 			t.Fatalf("%s retained move: %+v, %v", name, ack, err)
@@ -15586,9 +15592,10 @@ func TestNewGameSessionFactoryRoutesPostTransferChatAndMoveToDestinationMapPeers
 		t.Fatalf("expected no old-map move replication after transfer, got %d", len(queued))
 	}
 	peerMove := flushServerFrames(t, flowThree)
-	if len(peerMove) != 1 {
-		t.Fatalf("expected 1 destination-map move replication after transfer, got %d", len(peerMove))
+	if len(peerMove) != 2 {
+		t.Fatalf("expected destination-map move and speed after transfer, got %d", len(peerMove))
 	}
+	assertOperatorPositionChangeSpeed(t, peerMove[1], peerTwo.VID)
 	peerAck, err := movep.DecodeMoveAck(decodeSingleFrame(t, peerMove[0]))
 	if err != nil {
 		t.Fatalf("decode destination-map move replication after transfer: %v", err)
@@ -21312,9 +21319,10 @@ func TestGameSessionFlowPracticeMobPeerMoveWithinVisibleSetSkipsZeroHPOwnerRecip
 		t.Fatalf("expected zero-HP owner to receive no queued peer MOVE_ACK frames when a later peer moves within the same visible set, got %d", len(queued))
 	}
 	watcherQueued = flushServerFrames(t, watcherFlow)
-	if len(watcherQueued) != 1 {
-		t.Fatalf("expected live watcher to receive 1 queued peer MOVE_ACK frame after zero-HP owner stable-move skip test, got %d", len(watcherQueued))
+	if len(watcherQueued) != 2 {
+		t.Fatalf("expected live watcher to receive MOVE_ACK and speed after zero-HP owner skip, got %d", len(watcherQueued))
 	}
+	assertOperatorPositionChangeSpeed(t, watcherQueued[1], mover.VID)
 	moveAck, err := movep.DecodeMoveAck(decodeSingleFrame(t, watcherQueued[0]))
 	if err != nil {
 		t.Fatalf("decode queued peer MOVE_ACK after zero-HP owner stable-move skip test: %v", err)
@@ -22518,9 +22526,10 @@ func TestGameRuntimeRelocateCharacterMovesConnectedSessionAcrossMaps(t *testing.
 		t.Fatalf("expected no old-map queued move frames after relocate, got %d", len(queued))
 	}
 	peerMove := flushServerFrames(t, flowThree)
-	if len(peerMove) != 1 {
-		t.Fatalf("expected 1 destination-map queued move frame after relocate, got %d", len(peerMove))
+	if len(peerMove) != 2 {
+		t.Fatalf("expected destination-map move and speed after relocate, got %d", len(peerMove))
 	}
+	assertOperatorPositionChangeSpeed(t, peerMove[1], peerTwo.VID)
 	peerAck, err := movep.DecodeMoveAck(decodeSingleFrame(t, peerMove[0]))
 	if err != nil {
 		t.Fatalf("decode destination-map peer move: %v", err)

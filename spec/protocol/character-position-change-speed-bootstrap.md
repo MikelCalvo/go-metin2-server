@@ -43,7 +43,7 @@ The server `CHARACTER_POSITION` packet in this note is deliberately separate fro
 
 `CHANGE_SPEED` is likewise a compact presentation refresh for one visible actor's moving speed. The current movement path remains owned by `MOVE`, `SYNC_POSITION`, `CHARACTER_ADD`, `CHAR_ADDITIONAL_INFO`, and `CHARACTER_UPDATE`. Sit/stand still reuses that already-owned bootstrap `moving_speed` on the stance presentation seam. Successful same-map chase, homeward, return-step, and live spawn-backed operator/runtime position-only `MOVE` also reuse that same default on retained-viewer companions; this is still not a second movement simulation, sit/walk table, or speed formula.
 
-Owner `MOVE` emission freeze: on accepted owner-originated same-map `MOVE`, the immediate owner reply carries the existing `MOVE_ACK` first and exactly one `GC CHANGE_SPEED(selected_vid, moving_speed=150)` second. This refreshes the already advertised `CHARACTER_ADD` / `CHARACTER_UPDATE` bootstrap value, without changing position, duration, replication, or visibility formulas. Peer `MOVE` replication still carries only its existing `MOVE_ACK`, even when visibility changes. Transfer-triggering `MOVE` returns its existing rebootstrap/WARP burst instead, with no movement speed companion; rejected requests (including zero-HP owners and open private-shop hosts) emit neither acknowledgement nor companion. `SYNC_POSITION` remains unchanged, with no new speed companion. This is a self presentation refresh, not a walk/sit table or a claim about speed changing numerically.
+Player `MOVE` emission freeze: on accepted owner-originated same-map `MOVE`, the immediate owner reply carries the existing `MOVE_ACK` first and exactly one `GC CHANGE_SPEED(selected_vid, moving_speed=150)` second. Each retained live visible peer that receives the existing player `MOVE` also receives exactly one `CHANGE_SPEED` for that player immediately afterward. Old-only and new-only AOI viewers retain their existing delete and add choreography, without a speed companion; zero-HP and out-of-visibility peers receive none. This refreshes the already advertised bootstrap value without changing position, duration or visibility formulas. Transfer-triggering `MOVE` returns its existing rebootstrap/WARP burst instead, with no movement speed companion; rejected requests (including zero-HP owners and open private-shop hosts) emit neither acknowledgement nor companion. `SYNC_POSITION` remains unchanged, with no new speed companion. This is a presentation refresh, not a walk/sit table or a claim about speed changing numerically.
 
 ## Current runtime rule
 
@@ -76,7 +76,7 @@ This is presentation-only for now:
 - movement and sync continue to use the existing move/sync acknowledgement and peer fanout families,
 - player death/restart and non-player death/respawn do not add extra stance packets unless a later slice freezes that companion.
 
-Unsupported battle-mode, speed-buff, slow, haste, stun, knockdown, skill, equipment, sit/walk tables, or authored chase-speed formulas stay out of scope. `SYNC_POSITION`, combat hits, death, restart, respawn, skill, item/equipment, and exact return-home still do not emit `CHANGE_SPEED`; the movement exceptions are the owner-only same-map `MOVE` refresh and retained-viewer companions on successful same-map chase, homeward, return-step, and live spawn-backed operator/runtime position-only updates above. Peer player `MOVE` speed remains deferred.
+Unsupported battle-mode, speed-buff, slow, haste, stun, knockdown, skill, equipment, sit/walk tables, or authored chase-speed formulas stay out of scope. `SYNC_POSITION`, combat hits, death, restart, respawn, skill, item/equipment, and exact return-home still do not emit `CHANGE_SPEED`; the movement exceptions include the owner and retained-peer same-map player `MOVE` refresh and retained-viewer companions on successful same-map chase, homeward, return-step, and live spawn-backed operator/runtime position-only updates above.
 
 ## Non-goals
 
@@ -99,7 +99,7 @@ After this slice:
 - duplicate stand/sit requests are accepted no-ops with no repeated presentation frame and no `CHANGE_SPEED`,
 - selected owners already at the bootstrap `0`-HP floor fail closed before any self or peer stance presentation frame and before any `CHANGE_SPEED`,
 - unsupported position bytes still fail closed through the existing combat/targeting ingress guard,
-- accepted same-map owner `MOVE` emits `MOVE_ACK` then exactly one self `CHANGE_SPEED(selected_vid, moving_speed=150)`; peer player `MOVE` receives no speed companion and transfer/rejected `MOVE` receives no speed companion,
+- accepted same-map owner `MOVE` emits `MOVE_ACK` then exactly one self `CHANGE_SPEED(selected_vid, moving_speed=150)`; retained live visible peers receive their `MOVE` then exactly one matching speed companion, while transfer/rejected `MOVE` and old/new-only, zero-HP or out-of-visibility peers receive no speed companion,
 - combat hits, death, restart, respawn, skill, item/equipment, and exact return-home still do not emit `CHANGE_SPEED`,
 - one successful same-map chase `MOVE` also emits one retained-viewer `GC CHANGE_SPEED(actor_vid, moving_speed=150)` using the already-owned static-actor default,
 - one successful same-map homeward `MOVE` also emits one retained-viewer `GC CHANGE_SPEED(actor_vid, moving_speed=150)` using that same default,

@@ -7678,7 +7678,10 @@ func newGameRuntimeWithOptionalGroundSQL(cfg config.Service, store loginticket.S
 					}
 					ack := ticketMoveAckPacket(selected, packet)
 					if liveSharedWorld {
-						sharedWorld.UpdateCharacterWithVisibilityTransition(sharedWorldID, previous, selected, [][]byte{movep.EncodeMoveAck(ack)})
+						sharedWorld.UpdateCharacterWithVisibilityTransition(sharedWorldID, previous, selected, [][]byte{
+							movep.EncodeMoveAck(ack),
+							worldproto.EncodeChangeSpeed(ticketChangeSpeedPacket(selected)),
+						})
 						clearInvalidActiveCombatTargetAfterMovement(hadValidMarker)
 						clearInvalidActiveMerchantBuyAfterMovement()
 					}
