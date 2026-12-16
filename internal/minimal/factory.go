@@ -5962,7 +5962,14 @@ func newGameRuntimeWithOptionalGroundSQL(cfg config.Service, store loginticket.S
 		enqueueCombatTargetClear := func() {
 			pending.Enqueue([][]byte{combatproto.EncodeServerClearTarget()})
 		}
-		clearInvalidActiveCombatTargetAfterMovement := func() {
+		validSelectedMarkerBeforeMovement := func() bool {
+			if sharedWorld == nil || activeCombatTargetMarkerVID == 0 || activeCombatTargetMarkerVID != activeCombatTargetVID {
+				return false
+			}
+			snapshot, ok := sharedWorld.CombatTargetSnapshot(sharedWorldID)
+			return ok && snapshot.TargetVID == activeCombatTargetVID && snapshot.SnapshotVersion == activeCombatTargetSnapshotVersion
+		}
+		clearInvalidActiveCombatTargetAfterMovement := func(hadValidMarker bool) {
 			if runtime == nil || !joinedSharedWorld || sharedWorldID == 0 || sharedWorld == nil || !sharedWorld.HasLiveSession(sharedWorldID) {
 				return
 			}
@@ -5971,8 +5978,15 @@ func newGameRuntimeWithOptionalGroundSQL(cfg config.Service, store loginticket.S
 				if resolution.Accepted && resolution.Packet != nil && resolution.Packet.TargetVID == activeCombatTargetVID {
 					return
 				}
+				markerVID := activeCombatTargetMarkerVID
+				deleteMarker := hadValidMarker && markerVID == activeCombatTargetVID &&
+					(resolution.Failure == StaticActorCombatTargetFailureTargetNotVisible || resolution.Failure == StaticActorCombatTargetFailureTargetOutOfRange) &&
+					sharedWorld.sessionStillOwnsCombatTarget(sharedWorldID, activeCombatTargetVID, activeCombatTargetSnapshotVersion)
 				clearActiveCombatTarget()
 				enqueueCombatTargetClear()
+				if deleteMarker {
+					pending.Enqueue([][]byte{combatproto.EncodeServerTargetDelete(combatproto.ServerTargetDeletePacket{ID: int32(markerVID)})})
+				}
 				return
 			}
 			// Proximity-only engagement has no selected target. Leaving the
@@ -7657,6 +7671,7 @@ func newGameRuntimeWithOptionalGroundSQL(cfg config.Service, store loginticket.S
 						}
 					}
 
+					hadValidMarker := liveSharedWorld && validSelectedMarkerBeforeMovement()
 					selected, ok = applySelectedCharacterPosition(selectedPlayer, packet.X, packet.Y, liveSharedWorld)
 					if !ok {
 						return gameflow.Result{Accepted: false}
@@ -7664,7 +7679,7 @@ func newGameRuntimeWithOptionalGroundSQL(cfg config.Service, store loginticket.S
 					ack := ticketMoveAckPacket(selected, packet)
 					if liveSharedWorld {
 						sharedWorld.UpdateCharacterWithVisibilityTransition(sharedWorldID, previous, selected, [][]byte{movep.EncodeMoveAck(ack)})
-						clearInvalidActiveCombatTargetAfterMovement()
+						clearInvalidActiveCombatTargetAfterMovement(hadValidMarker)
 						clearInvalidActiveMerchantBuyAfterMovement()
 					}
 					clearInvalidActiveSafeboxOpenAfterMovement(selected.X, selected.Y)
@@ -7704,6 +7719,7 @@ func newGameRuntimeWithOptionalGroundSQL(cfg config.Service, store loginticket.S
 								}
 							}
 						}
+						hadValidMarker := liveSharedWorld && validSelectedMarkerBeforeMovement()
 						selected, ok = applySelectedCharacterPosition(selectedPlayer, element.X, element.Y, liveSharedWorld)
 						if !ok {
 							return gameflow.SyncPositionResult{Accepted: false}
@@ -7711,7 +7727,7 @@ func newGameRuntimeWithOptionalGroundSQL(cfg config.Service, store loginticket.S
 						ack := ticketSyncPositionAckPacket(selected)
 						if liveSharedWorld {
 							sharedWorld.UpdateCharacterWithVisibilityTransition(sharedWorldID, previous, selected, [][]byte{movep.EncodeSyncPositionAck(ack)})
-							clearInvalidActiveCombatTargetAfterMovement()
+							clearInvalidActiveCombatTargetAfterMovement(hadValidMarker)
 							clearInvalidActiveMerchantBuyAfterMovement()
 						}
 						clearInvalidActiveSafeboxOpenAfterMovement(selected.X, selected.Y)

@@ -304,6 +304,140 @@ func TestGameSessionFlowHPFloorRejectsTargetClearWithoutMarkerDelete(t *testing.
 	}
 }
 
+func TestGameSessionFlowMovementRangeLossDeletesOnlyValidCreatedMarker(t *testing.T) {
+	for _, tc := range []struct {
+		name, mode                           string
+		visibility, longName, stale, pending bool
+	}{
+		{name: "move-range", mode: "move"},
+		{name: "sync-range-pending-create", mode: "sync", pending: true},
+		{name: "move-visibility", mode: "move", visibility: true},
+		{name: "sync-visibility", mode: "sync", visibility: true},
+		{name: "move-unencodable", mode: "move", longName: true},
+		{name: "sync-unencodable", mode: "sync", longName: true},
+		{name: "move-stale", mode: "move", stale: true},
+		{name: "sync-stale", mode: "sync", stale: true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			store := loginticket.NewFileStore(t.TempDir())
+			owner := peerVisibilityCharacter("RangeOwner", 0x010303A1, 0x020403A1, 1100, 2100, 0, 101, 201)
+			peer := peerVisibilityCharacter("RangePeer", 0x010303A2, 0x020403A2, 1120, 2100, 0, 102, 202)
+			issuePeerTicket(t, store, "range-owner", 0xA3A3A3A1, owner)
+			issuePeerTicket(t, store, "range-peer", 0xA3A3A3A2, peer)
+			cfg := config.Service{LegacyAddr: ":13000", PublicAddr: "127.0.0.1"}
+			if tc.visibility {
+				cfg.VisibilityMode, cfg.VisibilityRadius, cfg.VisibilitySectorSize = "radius", 400, 200
+			}
+			runtime, err := newGameRuntimeWithAccountStore(cfg, store, nil)
+			if err != nil {
+				t.Fatal(err)
+			}
+			name := "RangeDummy"
+			if tc.longName {
+				name = "ActorNameExactlyThirtyThreeBytes!"
+			}
+			actor, ok := runtime.sharedWorld.RegisterStaticActorWithCombatKind(0, name, bootstrapMapIndex, 1200, 2200, 20350, worldruntime.StaticActorCombatKindTrainingDummy)
+			if !ok {
+				t.Fatal("register target")
+			}
+			vid := uint32(actor.EntityID)
+			flow, _ := enterGameWithLoginTicket(t, runtime.SessionFactory(), "range-owner", 0xA3A3A3A1)
+			defer closeSessionFlow(t, flow)
+			peerFlow, _ := enterGameWithLoginTicket(t, runtime.SessionFactory(), "range-peer", 0xA3A3A3A2)
+			defer closeSessionFlow(t, peerFlow)
+			flushServerFrames(t, flow)
+			flushServerFrames(t, peerFlow)
+			out, err := flow.HandleClientFrame(decodeSingleFrame(t, combatproto.EncodeClientTarget(combatproto.ClientTargetPacket{TargetVID: vid})))
+			if err != nil || len(out) != 1 {
+				t.Fatalf("select: %d %v", len(out), err)
+			}
+			if !tc.pending {
+				queued := flushServerFrames(t, flow)
+				if tc.longName && len(queued) != 0 {
+					t.Fatalf("unexpected marker create: %d", len(queued))
+				}
+				if !tc.longName {
+					if len(queued) != 1 {
+						t.Fatalf("expected marker create: %d", len(queued))
+					}
+					created, err := combatproto.DecodeServerTargetCreateNew(decodeSingleFrame(t, queued[0]))
+					if err != nil || created.ID != int32(vid) {
+						t.Fatalf("marker create: %+v %v", created, err)
+					}
+				}
+			}
+			if tc.stale {
+				snapshot, ok := runtime.CombatTargetSnapshot("RangeOwner")
+				if !ok {
+					t.Fatal("missing selected target")
+				}
+				runtime.sharedWorld.ClearSessionCombatTarget(snapshot.SubjectEntityID)
+			}
+			var raw []byte
+			if tc.mode == "move" {
+				raw = movep.EncodeMove(movep.MovePacket{Func: 1, X: 1700, Y: 2800})
+			} else {
+				raw = movep.EncodeSyncPosition(movep.SyncPositionPacket{Elements: []movep.SyncPositionElement{{VID: owner.VID, X: 1700, Y: 2800}}})
+			}
+			out, err = flow.HandleClientFrame(decodeSingleFrame(t, raw))
+			if err != nil || len(out) == 0 {
+				t.Fatalf("movement: %d %v", len(out), err)
+			}
+			queued := flushServerFrames(t, flow)
+			index := 0
+			if tc.pending {
+				if len(queued) == 0 {
+					t.Fatal("missing pending create")
+				}
+				created, err := combatproto.DecodeServerTargetCreateNew(decodeSingleFrame(t, queued[index]))
+				if err != nil || created.ID != int32(vid) {
+					t.Fatalf("pending create: %+v %v", created, err)
+				}
+				index++
+			}
+			if tc.visibility {
+				// The owner may lose both the peer and the actor before the clear.
+				for index < len(queued) {
+					if _, err := combatproto.DecodeServerTarget(decodeSingleFrame(t, queued[index])); err == nil {
+						break
+					}
+					if _, err := combatproto.DecodeServerTargetDelete(decodeSingleFrame(t, queued[index])); err == nil {
+						t.Fatal("marker delete preceded HP clear")
+					}
+					index++
+				}
+			}
+			if index >= len(queued) {
+				t.Fatalf("missing TARGET clear: %d", len(queued))
+			}
+			clear, err := combatproto.DecodeServerTarget(decodeSingleFrame(t, queued[index]))
+			if err != nil || clear.TargetVID != 0 || clear.HPPercent != 0 {
+				t.Fatalf("clear: %+v %v", clear, err)
+			}
+			index++
+			if tc.longName || tc.stale {
+				if len(queued) != index {
+					t.Fatalf("stale/uncreated marker delete: %d extra", len(queued)-index)
+				}
+			} else {
+				assertSelfOnlyTargetDelete(t, queued[index:], int32(vid))
+			}
+			for _, frame := range flushServerFrames(t, peerFlow) {
+				if deleted, err := combatproto.DecodeServerTargetDelete(decodeSingleFrame(t, frame)); err == nil {
+					t.Fatalf("peer received marker delete: %+v", deleted)
+				}
+			}
+			out, err = flow.HandleClientFrame(decodeSingleFrame(t, combatproto.EncodeClientTarget(combatproto.ClientTargetPacket{})))
+			if err != nil || len(out) != 0 {
+				t.Fatalf("repeat clear: %d %v", len(out), err)
+			}
+			if queued := flushServerFrames(t, flow); len(queued) != 0 {
+				t.Fatalf("duplicate delete: %d", len(queued))
+			}
+		})
+	}
+}
+
 func TestGameSessionFlowSelectedChaseStepQueuesSelfOnlyTargetUpdate(t *testing.T) {
 	store := loginticket.NewFileStore(t.TempDir())
 	owner := peerVisibilityCharacter("MarkerChaseOwner", 0x010301B1, 0x020401B1, 1900, 2800, 0, 101, 201)

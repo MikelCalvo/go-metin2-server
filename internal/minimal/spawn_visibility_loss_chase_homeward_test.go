@@ -176,9 +176,10 @@ func TestGameRuntimeVisibilityLossClearsPendingSpawnGroupChaseAndArmsHomewardAft
 		t.Fatalf("expected 1 immediate self move ack after visibility loss, got %d frames", len(moveOut))
 	}
 	clearedFrames := flushServerFrames(t, ownerFlow)
-	if len(clearedFrames) != 2 {
-		t.Fatalf("expected CHARACTER_DEL plus TARGET(0,0) clear after visibility loss, got %d frames", len(clearedFrames))
+	if len(clearedFrames) != 3 {
+		t.Fatalf("expected CHARACTER_DEL, TARGET clear and marker delete after visibility loss, got %d frames", len(clearedFrames))
 	}
+	assertSelfOnlyTargetDelete(t, clearedFrames[2:], int32(targetVID))
 	deleted, err := worldproto.DecodeCharacterDeleteNotice(decodeSingleFrame(t, clearedFrames[0]))
 	if err != nil {
 		t.Fatalf("decode CHARACTER_DEL after visibility loss: %v", err)

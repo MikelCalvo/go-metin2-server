@@ -174,9 +174,10 @@ func TestGameRuntimeCombatRangeLossClearsPendingSpawnGroupChaseAndArmsHomewardAf
 		t.Fatalf("expected 1 immediate self move ack after combat-range loss, got %d frames", len(moveOut))
 	}
 	clearedFrames := flushServerFrames(t, ownerFlow)
-	if len(clearedFrames) != 1 {
-		t.Fatalf("expected 1 queued TARGET(0,0) clear after combat-range loss, got %d frames", len(clearedFrames))
+	if len(clearedFrames) != 2 {
+		t.Fatalf("expected TARGET clear and marker delete after combat-range loss, got %d frames", len(clearedFrames))
 	}
+	assertSelfOnlyTargetDelete(t, clearedFrames[1:], int32(targetVID))
 	cleared, err := combatproto.DecodeServerTarget(decodeSingleFrame(t, clearedFrames[0]))
 	if err != nil {
 		t.Fatalf("decode TARGET clear after combat-range loss: %v", err)

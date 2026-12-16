@@ -53635,9 +53635,10 @@ func TestGameSessionFlowPracticeMobRespawnWatcherMovementClearReleasesSecondWatc
 		t.Fatalf("expected 1 immediate watcher move ack frame after moving out of post-respawn target range, got %d frames", len(moveOut))
 	}
 	queuedClear := flushServerFrames(t, watcherFlow)
-	if len(queuedClear) != 1 {
-		t.Fatalf("expected 1 queued watcher target-clear frame after post-respawn movement release, got %d frames", len(queuedClear))
+	if len(queuedClear) != 2 {
+		t.Fatalf("expected target clear and marker delete after post-respawn movement release, got %d frames", len(queuedClear))
 	}
+	assertSelfOnlyTargetDelete(t, queuedClear[1:], int32(targetVID))
 	clearTarget, err := combatproto.DecodeServerTarget(decodeSingleFrame(t, queuedClear[0]))
 	if err != nil {
 		t.Fatalf("decode watcher post-respawn movement-clear target frame: %v", err)
@@ -54112,9 +54113,10 @@ func TestGameSessionFlowPracticeMobRespawnWatcherSyncClearReleasesSecondWatcher(
 		t.Fatalf("expected 1 immediate watcher sync-position ack frame after syncing out of post-respawn target range, got %d frames", len(syncOut))
 	}
 	queuedClear := flushServerFrames(t, watcherFlow)
-	if len(queuedClear) != 1 {
-		t.Fatalf("expected 1 queued watcher target-clear frame after post-respawn sync-position release, got %d frames", len(queuedClear))
+	if len(queuedClear) != 2 {
+		t.Fatalf("expected target clear and marker delete after post-respawn sync-position release, got %d frames", len(queuedClear))
 	}
+	assertSelfOnlyTargetDelete(t, queuedClear[1:], int32(targetVID))
 	clearTarget, err := combatproto.DecodeServerTarget(decodeSingleFrame(t, queuedClear[0]))
 	if err != nil {
 		t.Fatalf("decode watcher post-respawn sync-position-clear target frame: %v", err)
@@ -54296,9 +54298,10 @@ func TestGameSessionFlowPracticeMobDelayedServerOriginRetaliationStopsAfterMovem
 		t.Fatalf("expected 1 immediate self move ack frame after moving out of target range, got %d frames", len(moveOut))
 	}
 	queuedClear := flushServerFrames(t, flow)
-	if len(queuedClear) != 1 {
-		t.Fatalf("expected 1 queued self target-clear frame after moving out of target range, got %d frames", len(queuedClear))
+	if len(queuedClear) != 2 {
+		t.Fatalf("expected target clear and marker delete after moving out of range, got %d frames", len(queuedClear))
 	}
+	assertSelfOnlyTargetDelete(t, queuedClear[1:], int32(targetVID))
 	clearTarget, err := combatproto.DecodeServerTarget(decodeSingleFrame(t, queuedClear[0]))
 	if err != nil {
 		t.Fatalf("decode movement-clear target frame: %v", err)
@@ -54388,9 +54391,10 @@ func TestGameSessionFlowPracticeMobDelayedServerOriginRetaliationStopsAfterSyncP
 		t.Fatalf("expected 1 immediate self sync-position ack frame after moving out of target range, got %d frames", len(syncOut))
 	}
 	queuedClear := flushServerFrames(t, flow)
-	if len(queuedClear) != 1 {
-		t.Fatalf("expected 1 queued self target-clear frame after sync-position moved out of target range, got %d frames", len(queuedClear))
+	if len(queuedClear) != 2 {
+		t.Fatalf("expected target clear and marker delete after sync-position moved out of range, got %d frames", len(queuedClear))
 	}
+	assertSelfOnlyTargetDelete(t, queuedClear[1:], int32(targetVID))
 	clearTarget, err := combatproto.DecodeServerTarget(decodeSingleFrame(t, queuedClear[0]))
 	if err != nil {
 		t.Fatalf("decode sync-position-clear target frame: %v", err)
@@ -54497,9 +54501,10 @@ func TestGameSessionFlowPracticeMobMovementClearReleasesAggro(t *testing.T) {
 		t.Fatalf("expected 1 immediate self move ack frame after moving out of target range, got %d frames", len(moveOut))
 	}
 	queuedClear := flushServerFrames(t, ownerFlow)
-	if len(queuedClear) != 1 {
-		t.Fatalf("expected 1 queued self target-clear frame after moving out of target range, got %d frames", len(queuedClear))
+	if len(queuedClear) != 2 {
+		t.Fatalf("expected target clear and marker delete after moving out of range, got %d frames", len(queuedClear))
 	}
+	assertSelfOnlyTargetDelete(t, queuedClear[1:], int32(targetVID))
 	clearTarget, err := combatproto.DecodeServerTarget(decodeSingleFrame(t, queuedClear[0]))
 	if err != nil {
 		t.Fatalf("decode movement-clear target frame before aggro release: %v", err)
@@ -55892,9 +55897,10 @@ func TestGameSessionFlowStaticActorCombatTargetClearsWhenSelectedDummyLeavesComb
 	}
 
 	clearedFrames := flushServerFrames(t, flow)
-	if len(clearedFrames) != 1 {
-		t.Fatalf("expected 1 queued clear-target frame after leaving combat range, got %d", len(clearedFrames))
+	if len(clearedFrames) != 2 {
+		t.Fatalf("expected clear-target and marker delete after leaving combat range, got %d", len(clearedFrames))
 	}
+	assertSelfOnlyTargetDelete(t, clearedFrames[1:], int32(actor.EntityID))
 	cleared, err := combatproto.DecodeServerTarget(decodeSingleFrame(t, clearedFrames[0]))
 	if err != nil {
 		t.Fatalf("decode clear-target frame after leaving combat range: %v", err)
@@ -55992,9 +55998,10 @@ func TestGameSessionFlowStaticActorCombatTargetClearsWhenSelectedDummyLeavesVisi
 	}
 
 	clearedFrames := flushServerFrames(t, flow)
-	if len(clearedFrames) != 2 {
-		t.Fatalf("expected static-actor delete plus clear-target frame after leaving visibility, got %d", len(clearedFrames))
+	if len(clearedFrames) != 3 {
+		t.Fatalf("expected actor delete, clear-target and marker delete after leaving visibility, got %d", len(clearedFrames))
 	}
+	assertSelfOnlyTargetDelete(t, clearedFrames[2:], int32(actor.EntityID))
 	deleted, err := worldproto.DecodeCharacterDeleteNotice(decodeSingleFrame(t, clearedFrames[0]))
 	if err != nil {
 		t.Fatalf("decode static-actor delete after visibility loss: %v", err)

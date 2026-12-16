@@ -4006,6 +4006,17 @@ func (r *sharedWorldRegistry) CombatTargetSnapshot(entityID uint64) (CombatTarge
 	return r.combatTargetSnapshotLocked(entityID)
 }
 
+// sessionStillOwnsCombatTarget checks identity without requiring current visibility.
+func (r *sharedWorldRegistry) sessionStillOwnsCombatTarget(entityID uint64, targetVID uint32, snapshotVersion uint64) bool {
+	if r == nil || entityID == 0 || targetVID == 0 || snapshotVersion == 0 {
+		return false
+	}
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	selected, ok := r.sessionCombatTargetLocked(entityID)
+	return ok && selected == targetVID && r.staticActorCombatSnapshotLocked(uint64(targetVID)) == snapshotVersion
+}
+
 func (r *sharedWorldRegistry) CombatTargetSnapshotByName(name string) (CombatTargetSnapshot, bool) {
 	if r == nil || name == "" {
 		return CombatTargetSnapshot{}, false
