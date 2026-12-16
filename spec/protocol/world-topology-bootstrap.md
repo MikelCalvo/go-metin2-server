@@ -49,7 +49,9 @@ The default visibility policy remains `whole_map`:
 - `visibility_radius` must be positive
 - `visibility_sector_size` must be positive
 - visibility still requires the same local channel and effective `MapIndex`
-- the subject and peer must be within `visibility_radius` using squared-distance comparison on their current `x/y` positions
+- the subject and peer must be within `visibility_radius` using an inclusive squared-distance comparison on their current `x/y` positions; sector equality is not required, including across negative-coordinate boundaries
+- coordinate differences across the full signed 32-bit range must not overflow the distance comparison; an axis difference greater than the radius is already outside
+- the same range decision gates retained-viewer movement fanout as well as visibility entry and exit; it does not change packet shapes or the whole-map default
 
 The first sector helper is a deterministic coordinate utility. Negative coordinates use floor-style division so `-1` with a sector size of `200` remains in sector `-1` instead of collapsing into sector `0`.
 

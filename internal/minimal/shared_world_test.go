@@ -13919,6 +13919,61 @@ func TestNewGameSessionFactorySectorBucketFanoutKeepsFramesAndSwapsViewersAtEdge
 	}
 }
 
+func TestRadiusAOIRetainedMoveAcrossNegativeSectorEdge(t *testing.T) {
+	store := loginticket.NewFileStore(t.TempDir())
+	left := peerVisibilityCharacter("Left", 0x01030101, 0x02040101, -20, -201, 0, 101, 201)
+	mover := peerVisibilityCharacter("Mover", 0x01030102, 0x02040102, -1, -201, 0, 102, 202)
+	right := peerVisibilityCharacter("Right", 0x01030103, 0x02040103, 20, -201, 0, 103, 203)
+	far := peerVisibilityCharacter("Far", 0x01030104, 0x02040104, 90, -110, 0, 104, 204)
+	otherMap := peerVisibilityCharacter("OtherMap", 0x01030105, 0x02040105, 0, -201, 0, 105, 205)
+	otherMap.MapIndex = 42
+	for _, entry := range []struct {
+		login string
+		key   uint32
+		actor loginticket.Character
+	}{
+		{"left", 0x11111111, left}, {"mover", 0x22222222, mover},
+		{"right", 0x33333333, right}, {"far", 0x44444444, far}, {"other", 0x55555555, otherMap},
+	} {
+		issuePeerTicket(t, store, entry.login, entry.key, entry.actor)
+	}
+	factory, err := newGameSessionFactory(config.Service{
+		LegacyAddr: ":13000", PublicAddr: "127.0.0.1", VisibilityMode: "radius", VisibilityRadius: 100, VisibilitySectorSize: 200,
+	}, store)
+	if err != nil {
+		t.Fatalf("radius factory: %v", err)
+	}
+	leftFlow, _ := enterGameWithLoginTicket(t, factory, "left", 0x11111111)
+	moverFlow, _ := enterGameWithLoginTicket(t, factory, "mover", 0x22222222)
+	rightFlow, _ := enterGameWithLoginTicket(t, factory, "right", 0x33333333)
+	farFlow, _ := enterGameWithLoginTicket(t, factory, "far", 0x44444444)
+	otherFlow, _ := enterGameWithLoginTicket(t, factory, "other", 0x55555555)
+	for _, flow := range []service.SessionFlow{leftFlow, moverFlow, rightFlow, farFlow, otherFlow} {
+		_ = flushServerFrames(t, flow)
+	}
+	out, err := moverFlow.HandleClientFrame(decodeSingleFrame(t, movep.EncodeMove(movep.MovePacket{
+		Func: 1, Rot: 12, X: 1, Y: -201, Time: 0x11121314,
+	})))
+	if err != nil || !ownerMoveAckWithSpeed(t, out) {
+		t.Fatalf("mover ack: frames=%d err=%v", len(out), err)
+	}
+	for name, flow := range map[string]service.SessionFlow{"left": leftFlow, "right": rightFlow} {
+		frames := flushServerFrames(t, flow)
+		if len(frames) != 1 {
+			t.Fatalf("%s retained viewer: expected move, got %d frames", name, len(frames))
+		}
+		ack, err := movep.DecodeMoveAck(decodeSingleFrame(t, frames[0]))
+		if err != nil || ack.VID != mover.VID || ack.X != 1 || ack.Y != -201 || ack.Time != 0x11121314 {
+			t.Fatalf("%s retained move: %+v, %v", name, ack, err)
+		}
+	}
+	for name, flow := range map[string]service.SessionFlow{"outside circle": farFlow, "other map": otherFlow} {
+		if frames := flushServerFrames(t, flow); len(frames) != 0 {
+			t.Fatalf("%s received %d frames", name, len(frames))
+		}
+	}
+}
+
 func TestNewGameSessionFactoryRadiusAOIMoveIntoRangeBootstrapsPeerVisibility(t *testing.T) {
 	store := loginticket.NewFileStore(t.TempDir())
 	peerOne := peerVisibilityCharacter("PeerOne", 0x01030101, 0x02040101, 1100, 2100, 0, 101, 201)

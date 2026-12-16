@@ -40,6 +40,37 @@ func TestRadiusVisibilityPolicyRequiresSameEffectiveMap(t *testing.T) {
 	}
 }
 
+func TestRadiusVisibilityAcrossSectorBoundariesAndCoordinateExtremes(t *testing.T) {
+	topology := NewBootstrapTopology(1).WithRadiusVisibilityPolicy(100, 200)
+	subject := visibilityCharacter("Subject", 1, 0, -1, -201)
+	for _, tc := range []struct {
+		name string
+		peer loginticket.Character
+		want bool
+	}{
+		{"across zero edge", visibilityCharacter("peer", 2, 1, 0, -201), true},
+		{"across negative edge on radius", visibilityCharacter("peer", 2, 1, -61, -281), true},
+		{"same sector outside circle", visibilityCharacter("peer", 2, 1, -101, -301), false},
+		{"adjacent sector outside circle", visibilityCharacter("peer", 2, 1, 99, -101), false},
+		{"different map", visibilityCharacter("peer", 2, 42, 0, -201), false},
+		{"extreme x overflow", visibilityCharacter("peer", 2, 1, 2147483647, -201), false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			if got := topology.SharesVisibleWorld(subject, tc.peer); got != tc.want {
+				t.Fatalf("visibility got %v, want %v", got, tc.want)
+			}
+		})
+	}
+	extreme := visibilityCharacter("extreme", 3, 1, -2147483648, -2147483648)
+	other := visibilityCharacter("other", 4, 1, 2147483647, 2147483647)
+	if topology.SharesVisibleWorld(extreme, other) {
+		t.Fatal("opposite int32 extremes must not wrap into range")
+	}
+	if !NewBootstrapTopology(1).SharesVisibleWorld(extreme, other) {
+		t.Fatal("whole-map default must not impose radius")
+	}
+}
+
 func TestSectorKeyForPositionIsStable(t *testing.T) {
 	position := NewPosition(42, 1700, 2800)
 	if got := SectorKeyForPosition(position, 200); got != (SectorKey{MapIndex: 42, SX: 8, SY: 14}) {

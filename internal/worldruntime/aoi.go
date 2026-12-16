@@ -67,6 +67,12 @@ func (p RadiusVisibilityPolicy) CanSee(topology BootstrapTopology, subject login
 
 	dx := int64(subjectPosition.X) - int64(peerPosition.X)
 	dy := int64(subjectPosition.Y) - int64(peerPosition.Y)
-	radiusSquared := int64(p.Radius) * int64(p.Radius)
+	radius := int64(p.Radius)
+	// Reject oversized axes before squaring: int32 endpoints can differ by
+	// more than MaxInt32, and squaring that difference can overflow int64.
+	if dx < -radius || dx > radius || dy < -radius || dy > radius {
+		return false
+	}
+	radiusSquared := radius * radius
 	return dx*dx+dy*dy <= radiusSquared
 }
