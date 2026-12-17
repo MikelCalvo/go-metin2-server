@@ -6675,11 +6675,15 @@ func (r *sharedWorldRegistry) ReturnSpawnGroupHome(entityID uint64) (SpawnGroupL
 	sameMapReturn := actor.Position.SameMap(updated.Position)
 	if sameMapReturn {
 		if moveRaw, moveEncodable := encodeStaticActorChaseMoveFrame(updated); moveEncodable {
+			frames := [][]byte{moveRaw}
+			if speedRaw, speedEncodable := encodeStaticActorChangeSpeedFrame(updated); speedEncodable {
+				frames = append(frames, speedRaw)
+			}
 			for _, target := range targetDiff.RetainedVisibleTargets {
 				if characterAtBootstrapHPFloor(target.Character) {
 					continue
 				}
-				r.enqueueToEntityLocked(target.Entity.ID, [][]byte{moveRaw})
+				r.enqueueToEntityLocked(target.Entity.ID, frames)
 			}
 		}
 	} else {

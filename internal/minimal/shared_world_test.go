@@ -960,8 +960,8 @@ func TestGameRuntimeReturnSpawnGroupHomeMovesWithinRadiusMobBackToAuthoredHome(t
 		t.Fatalf("expected persisted within-radius spawn group to return to authored home, got %+v", persisted.StaticActors)
 	}
 	queued := flushServerFrames(t, flow)
-	if len(queued) != 2 {
-		t.Fatalf("expected retained viewer to receive MOVE plus target clear on within-radius return-home, got %d frames", len(queued))
+	if len(queued) != 3 {
+		t.Fatalf("expected retained viewer to receive MOVE, CHANGE_SPEED and target clear on within-radius return-home, got %d frames", len(queued))
 	}
 	moveAck, err := movep.DecodeMoveAck(decodeSingleFrame(t, queued[0]))
 	if err != nil {
@@ -973,12 +973,89 @@ func TestGameRuntimeReturnSpawnGroupHomeMovesWithinRadiusMobBackToAuthoredHome(t
 	if moveAck.Duration == 0 {
 		t.Fatalf("expected within-radius return-home MOVE to carry a non-zero bootstrap duration, got %+v", moveAck)
 	}
-	clear, err := combatproto.DecodeServerTarget(decodeSingleFrame(t, queued[1]))
+	assertOperatorPositionChangeSpeed(t, queued[1], uint32(group.EntityID))
+	clear, err := combatproto.DecodeServerTarget(decodeSingleFrame(t, queued[2]))
 	if err != nil {
 		t.Fatalf("decode within-radius return-home target clear: %v", err)
 	}
 	if clear.TargetVID != 0 || clear.HPPercent != 0 {
 		t.Fatalf("expected within-radius return-home to clear selected target, got %+v", clear)
+	}
+}
+
+func TestGameRuntimeReturnSpawnGroupHomeSpeedAOI(t *testing.T) {
+	store := loginticket.NewFileStore(t.TempDir())
+	home := peerVisibilityCharacter("ExactHomeNew", 0x010309b1, 0x020409b1, 1200, 2200, 0, 101, 201)
+	retained := peerVisibilityCharacter("ExactHomeRetained", 0x010309b2, 0x020409b2, 1650, 2200, 0, 102, 202)
+	retained2 := peerVisibilityCharacter("ExactHomeRetainedTwo", 0x010309b3, 0x020409b3, 1650, 2200, 0, 103, 203)
+	away := peerVisibilityCharacter("ExactHomeOld", 0x010309b4, 0x020409b4, 2100, 2200, 0, 104, 204)
+	dead := peerVisibilityCharacter("ExactHomeFloored", 0x010309b5, 0x020409b5, 1650, 2200, 0, 105, 205)
+	dead.Points[bootstrapPlayerPointValueIndex] = 0
+	issuePeerTicket(t, store, "exact-home-new", 0xd3d3d3a1, home)
+	issuePeerTicket(t, store, "exact-home-retained", 0xd3d3d3a2, retained)
+	issuePeerTicket(t, store, "exact-home-retained-two", 0xd3d3d3a3, retained2)
+	issuePeerTicket(t, store, "exact-home-old", 0xd3d3d3a4, away)
+	issuePeerTicket(t, store, "exact-home-floored", 0xd3d3d3a5, dead)
+
+	runtime, err := newGameRuntimeWithAccountStoreAndContentStores(
+		config.Service{LegacyAddr: ":13000", PublicAddr: "127.0.0.1", VisibilityMode: "radius", VisibilityRadius: 800, VisibilitySectorSize: 200},
+		store, nil, staticstore.NewMemoryStore(), interactionstore.NewMemoryStore(),
+	)
+	if err != nil {
+		t.Fatalf("new runtime: %v", err)
+	}
+	if _, err := runtime.ImportContentBundle(contentbundle.Bundle{SpawnGroups: []contentbundle.SpawnGroup{{
+		Ref: "practice.exact_home_speed_aoi", Name: "ExactHomeSpeedMob", MapIndex: bootstrapMapIndex,
+		X: 1200, Y: 2200, RaceNum: 101, CombatProfile: string(worldruntime.StaticActorCombatProfileTrainingDummy),
+	}}}); err != nil {
+		t.Fatalf("import spawn: %v", err)
+	}
+	group, ok := runtime.SpawnGroupByRef("practice.exact_home_speed_aoi")
+	if !ok {
+		t.Fatal("spawn missing")
+	}
+	homeFlow, _ := enterGameWithLoginTicket(t, runtime.SessionFactory(), "exact-home-new", 0xd3d3d3a1)
+	defer closeSessionFlow(t, homeFlow)
+	retainedFlow, _ := enterGameWithLoginTicket(t, runtime.SessionFactory(), "exact-home-retained", 0xd3d3d3a2)
+	defer closeSessionFlow(t, retainedFlow)
+	retainedFlow2, _ := enterGameWithLoginTicket(t, runtime.SessionFactory(), "exact-home-retained-two", 0xd3d3d3a3)
+	defer closeSessionFlow(t, retainedFlow2)
+	awayFlow, _ := enterGameWithLoginTicket(t, runtime.SessionFactory(), "exact-home-old", 0xd3d3d3a4)
+	defer closeSessionFlow(t, awayFlow)
+	deadFlow, _ := enterGameWithLoginTicket(t, runtime.SessionFactory(), "exact-home-floored", 0xd3d3d3a5)
+	defer closeSessionFlow(t, deadFlow)
+	if _, ok := runtime.UpdateStaticActor(group.EntityID, "ExactHomeSpeedMob", bootstrapMapIndex, 2100, 2200, 101); !ok {
+		t.Fatal("displace rejected")
+	}
+	flushServerFrames(t, homeFlow)
+	flushServerFrames(t, retainedFlow)
+	flushServerFrames(t, retainedFlow2)
+	flushServerFrames(t, awayFlow)
+	flushServerFrames(t, deadFlow)
+	if _, ok := runtime.ReturnSpawnGroupHome(group.EntityID); !ok {
+		t.Fatal("return rejected")
+	}
+	vid := uint32(group.EntityID)
+	frames1 := flushServerFrames(t, retainedFlow)
+	frames2 := flushServerFrames(t, retainedFlow2)
+	for _, frames := range [][][]byte{frames1, frames2} {
+		if len(frames) != 2 {
+			t.Fatalf("retained viewer expected MOVE and speed, got %d", len(frames))
+		}
+		move, err := movep.DecodeMoveAck(decodeSingleFrame(t, frames[0]))
+		if err != nil || move.VID != vid || move.X != 1200 || move.Y != 2200 || move.Duration == 0 {
+			t.Fatalf("wrong MOVE: %+v err=%v", move, err)
+		}
+		assertOperatorPositionChangeSpeed(t, frames[1], vid)
+	}
+	if frames := flushServerFrames(t, awayFlow); len(frames) != 1 || !queuedFramesContainCharacterDeleteForVID(t, frames, vid) {
+		t.Fatalf("old viewer expected delete only: %d", len(frames))
+	}
+	if frames := flushServerFrames(t, homeFlow); len(frames) != 3 || !queuedFramesContainCharacterAddForVID(t, frames, vid) {
+		t.Fatalf("new viewer expected add burst only: %d", len(frames))
+	}
+	if frames := flushServerFrames(t, deadFlow); len(frames) != 0 {
+		t.Fatalf("zero-HP viewer received %d frames", len(frames))
 	}
 }
 
