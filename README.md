@@ -34,8 +34,8 @@ An independent, clean-room Metin2 server emulator written in Go, targeting **TMP
 | Milestone | Status | What it means |
 | :--- | :--- | :--- |
 | **01 · Open the gates** | ✅ Foundation in place | Secure connection, login, character selection, and world entry. |
-| **02 · Share the world** | 🟡 Working, still growing | Players can see each other, move, chat, and travel through supported map flows. |
-| **03 · Complete the PvE loop** | 🟡 Current focus | Bring mobs, combat, loot, equipment, NPC services, and recovery together. |
+| **02 · Share the world** | 🟡 Integrated, still growing | Supported visibility, movement, chat, and map flows have automated coverage; client validation remains pending. |
+| **03 · Complete the PvE loop** | 🟡 Current focus | Connect supported combat, loot, equipment, NPC services, and recovery into a verified player journey. |
 | **04 · Expand the adventure** | ◇ Ahead | Richer quests, skills, social systems, and broader gameplay compatibility. |
 | **05 · Make it ready to host** | ◇ Ahead | Production data storage, operations, releases, and wider compatibility testing. |
 
@@ -47,19 +47,21 @@ These are **limited pre-alpha implementations**, not claims of complete legacy p
 
 | | In the current `main` branch |
 | :--- | :--- |
-| 🌍 **Shared world** | Player visibility, movement, chat, map transfers, and reconnect handling. |
+| 🌍 **Shared world** | Player visibility, movement, chat, map transfers, and reconnect handling; optional radius visibility spans sector edges, and shout is scoped to the local channel and empire. |
 | ⚔️ **First PvE encounters** | Authored practice mobs, basic aggro/chase/return behavior, attacks, death, respawn, and rewards. |
 | 🎒 **Items & economy** | Inventory, equipment, potions, loot pickup, NPC buying/selling, and early trade, storage, refining, and player-shop paths. |
-| 🏘️ **NPCs & content** | Importable content bundles, dialogue, travel, shops, warehouse services, crafting, and early quest-state behavior. |
+| 🏘️ **NPCs & content** | Importable content bundles, dialogue, travel, shops, warehouse services, crafting, and early quest-state behavior. Optional finite merchant stock and restocking are process-local. |
 | 💾 **Recovery & tooling** | File-backed progress, tested restart scenarios, backup/restore tools, and SQL migration/import tooling. |
 
 **Still ahead:** a full quest scripting system, skills and broader combat rules, complete party/guild systems, production database-backed gameplay, and large-scale server operation.
+
+Automated tests cover supported components; they do not establish full client compatibility or a completed end-to-end PvE journey. Real-client QA remains pending and is deferred during development.
 
 ### What we're working toward next
 
 - **Make the loop feel connected:** fewer isolated features, more complete player journeys.
 - **Keep progress safe:** item integrity, rewards, death/restart, and reconnect recovery.
-- **Make it provable in the real client:** repeatable manual QA alongside automated tests.
+- **Separate implementation from acceptance:** retain automated evidence now and prepare real-client validation for a later phase.
 
 Start with the short [roadmap](docs/roadmap.md) and [real-client PvE smoke run](docs/qa/smoke.md).
 
