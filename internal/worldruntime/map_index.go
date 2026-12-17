@@ -95,6 +95,52 @@ func (m *MapIndex) removeSectorPresenceLocked(id uint64, kind uint8) {
 	}
 }
 
+// PlayerNeighborCandidates returns a sorted snapshot of player IDs in sectors
+// intersecting the radius square. Candidates still need the visibility policy's
+// channel, map and exact-distance checks. sectorSize validates the policy input;
+// the occupancy index itself always uses sectorOccupancySize.
+func (m *MapIndex) PlayerNeighborCandidates(center Position, radius, sectorSize int32) ([]uint64, bool) {
+	if m == nil || radius <= 0 || sectorSize <= 0 {
+		return nil, false
+	}
+	// Widen before addition/subtraction, then clamp to representable positions.
+	const minCoord int64 = -1 << 31
+	const maxCoord int64 = 1<<31 - 1
+	bounds := func(v int32) (int32, int32) {
+		lo, hi := int64(v)-int64(radius), int64(v)+int64(radius)
+		if lo < minCoord {
+			lo = minCoord
+		}
+		if hi > maxCoord {
+			hi = maxCoord
+		}
+		return floorDiv(int32(lo), sectorOccupancySize), floorDiv(int32(hi), sectorOccupancySize)
+	}
+	minX, maxX := bounds(center.X)
+	minY, maxY := bounds(center.Y)
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	mapIndex := m.topology.EffectiveMapIndex(loginticket.Character{MapIndex: center.MapIndex})
+	seen := make(map[uint64]struct{})
+	// Scan only occupied buckets: the rectangle can cover billions of sectors.
+	for key, bucket := range m.sectorByKey {
+		if key.MapIndex != mapIndex || key.SX < minX || key.SX > maxX || key.SY < minY || key.SY > maxY {
+			continue
+		}
+		for id, kinds := range bucket {
+			if kinds&sectorPlayer != 0 {
+				seen[id] = struct{}{}
+			}
+		}
+	}
+	ids := make([]uint64, 0, len(seen))
+	for id := range seen {
+		ids = append(ids, id)
+	}
+	sort.Slice(ids, func(i, j int) bool { return ids[i] < ids[j] })
+	return ids, true
+}
+
 // SectorEntityIDs returns a sorted copy of the IDs in a bookkeeping sector.
 func (m *MapIndex) SectorEntityIDs(key SectorKey) []uint64 {
 	if m == nil {

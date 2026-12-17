@@ -68,6 +68,12 @@ The map index also maintains a process-local index of live player and static-act
 
 Ground-item VIDs are tracked as a separate kind in the same process-local sector bookkeeping, using each live handle's effective map and coordinates. Registration and durable rematerialization add membership only after validation; pickup, despawn, owner removal and clearing remove it. Parking or rebinding an owner does not move a handle. Failed operations must not index nonexistent handles. The index is reconstructed from live handles, never persisted, and does not change visibility, fanout, packet order, ownership, timing or durability.
 
+### Player neighbor candidates
+
+`MapIndex.PlayerNeighborCandidates` is an in-process snapshot returning sorted, unique player entity IDs and a success flag. A nil index, nonpositive radius, or nonpositive sector-size argument fails closed (nil IDs, false); a valid empty result succeeds. Map 0 aliases map 1. The positive sector-size argument validates the caller's radius-policy configuration, but does not resize the fixed 200-unit occupancy index. The lookup includes every occupied bookkeeping sector intersecting the inclusive axis-aligned radius square, including corner sectors and empty-space boundaries; it may return players outside the circle. Bounds use widened integer arithmetic, clamp to the signed 32-bit coordinate domain, and floor-divide by 200, including negatives. Instead of enumerating a potentially enormous sector rectangle, it scans existing occupied buckets under the index lock, so work and result allocation depend on existing index entries, not radius or coordinate magnitude. It filters player membership and deduplicates IDs even if a duplicate membership exists. The snapshot can become stale after the lock is released.
+
+Candidates are not visibility decisions: callers must still apply the existing channel, effective-map and exact-distance policy. This API does not change fanout, defaults, packet formats or routing.
+
 The active runtime topology can be inspected through the loopback-only `GET /local/runtime-config` endpoint on `gamed`, which reports the local channel id and the selected visibility policy parameters.
 
 ### Local shard-discovery snapshot
