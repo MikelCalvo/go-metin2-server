@@ -4231,7 +4231,7 @@ func TestGameSessionFlowItemUseRejectsUnsupportedWornCellsWithoutMutation(t *tes
 	owner.Inventory = []inventory.ItemInstance{{ID: 108, Vnum: 27001, Count: 4, Slot: 5}}
 	owner.Equipment = []inventory.ItemInstance{
 		{ID: 251, Vnum: 27001, Count: 2, Equipped: true, EquipSlot: inventory.EquipmentSlotWeapon},
-		{ID: 241, Vnum: 27001, Count: 2, Equipped: true, EquipSlot: inventory.EquipmentSlotHead},
+		{ID: 241, Vnum: 27001, Count: 2, Equipped: true, EquipSlot: inventory.EquipmentSlotShield},
 		{ID: 221, Vnum: 27001, Count: 2, Equipped: true, EquipSlot: inventory.EquipmentSlotUnique1},
 		{ID: 231, Vnum: 27001, Count: 2, Equipped: true, EquipSlot: inventory.EquipmentSlotUnique2},
 	}
@@ -4254,7 +4254,7 @@ func TestGameSessionFlowItemUseRejectsUnsupportedWornCellsWithoutMutation(t *tes
 	flow, _ := enterGameWithLoginTicket(t, runtime.SessionFactory(), "item-use-other-worn", 0x505050a9)
 	defer closeSessionFlow(t, flow)
 
-	for _, cell := range []uint16{90, 91, 100} {
+	for _, cell := range []uint16{100, 101, 109} {
 		out, err := flow.HandleClientFrame(decodeSingleFrame(t, itemproto.EncodeClientUse(itemproto.ClientUsePacket{Position: itemproto.InventoryPosition(cell)})))
 		if err != nil {
 			t.Fatalf("unexpected worn cell %d ITEM_USE packet error: %v", cell, err)
