@@ -62,6 +62,10 @@ The first sector helper is a deterministic coordinate utility. Negative coordina
 - This is a visibility-policy gate on the existing map-index AOI paths, not a new packet format or a persistent sector index. Existing peer enter/leave/movement and static actor/ground-item visibility fanout uses the same topology gate and keeps its current frames and ordering for admitted viewers. Out-of-sector viewers get no ongoing subject frames; on an edge crossing, the former viewer gets the existing delete and the new viewer the existing add, not a raw movement frame across sectors. Local talking chat follows visible-world scope; shout, guild, party and whisper keep their separate existing scopes.
 - `GET /local/runtime-config` reports `visibility_mode = sector_bucket` and the selected sector size; it does not expose or allocate remote channel ownership.
 
+### In-process sector occupancy bookkeeping
+
+The map index also maintains a process-local index of live player and static-actor entity IDs by effective map and floor-divided coordinates. Its fixed bookkeeping sector size is 200 coordinate units, independent of visibility configuration; it is not a protocol or disk format. Map 0 uses the existing effective-map alias. Registration, movement, transfer, static relocation and removal update membership under the map-index lock, with one membership per entity and empty buckets removed. A lookup returns a sorted copy of IDs. Map occupancy and all visibility decisions and fanout remain unchanged; this index does not route channels or emit packets.
+
 The active runtime topology can be inspected through the loopback-only `GET /local/runtime-config` endpoint on `gamed`, which reports the local channel id and the selected visibility policy parameters.
 
 ### Local shard-discovery snapshot

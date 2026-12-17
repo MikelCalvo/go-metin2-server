@@ -7,6 +7,43 @@ import (
 	"github.com/MikelCalvo/go-metin2-server/internal/loginticket"
 )
 
+func TestRegistrySectorOccupancyLifecycle(t *testing.T) {
+	r := NewEntityRegistry()
+	p := r.RegisterPlayer(entityRegistryCharacter("Alpha", 0x02040101, 1, -1, 0))
+	a, ok := r.RegisterStaticActor(StaticEntity{Entity: Entity{Kind: EntityKindStaticActor, Name: "Guard"}, Position: NewPosition(1, -1, 0), RaceNum: 20300})
+	if p.Entity.ID == 0 || !ok {
+		t.Fatal("registration failed")
+	}
+	if ids := r.maps.SectorEntityIDs(SectorKey{MapIndex: 1, SX: -1}); len(ids) != 2 {
+		t.Fatalf("register: %v", ids)
+	}
+	c := p.Character
+	c.MapIndex = 42
+	c.X = 200
+	if !r.UpdatePlayer(p.Entity.ID, c) {
+		t.Fatal("player transfer failed")
+	}
+	a.Position = NewPosition(42, 200, 0)
+	if _, ok := r.UpdateStaticActor(a); !ok {
+		t.Fatal("actor relocation failed")
+	}
+	if ids := r.maps.SectorEntityIDs(SectorKey{MapIndex: 1, SX: -1}); len(ids) != 0 {
+		t.Fatalf("ghosts: %v", ids)
+	}
+	if ids := r.maps.SectorEntityIDs(SectorKey{MapIndex: 42, SX: 1}); len(ids) != 2 {
+		t.Fatalf("transfer: %v", ids)
+	}
+	if _, ok := r.Remove(p.Entity.ID); !ok {
+		t.Fatal("player removal failed")
+	}
+	if _, ok := r.RemoveStaticActor(a.Entity.ID); !ok {
+		t.Fatal("actor removal failed")
+	}
+	if ids := r.maps.SectorEntityIDs(SectorKey{MapIndex: 42, SX: 1}); len(ids) != 0 {
+		t.Fatalf("ghosts after removal: %v", ids)
+	}
+}
+
 func TestRegisteredStaticActorCombatProfileAllowsExplicitFormulaWithoutLegacyDamage(t *testing.T) {
 	const profile = "formula_only_profile"
 	UnregisterStaticActorCombatProfileForTest(profile)

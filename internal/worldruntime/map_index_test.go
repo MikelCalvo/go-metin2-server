@@ -1,11 +1,74 @@
 package worldruntime
 
 import (
+	"reflect"
+	"sort"
 	"testing"
 
 	"github.com/MikelCalvo/go-metin2-server/internal/inventory"
 	"github.com/MikelCalvo/go-metin2-server/internal/loginticket"
 )
+
+func TestSectorOccupancyLifecycle(t *testing.T) {
+	index := NewMapIndex(NewBootstrapTopology(0))
+	player := newPlayerEntity(1, entityRegistryCharacter("Alpha", 0x02040101, 0, -1, -201))
+	actor := StaticEntity{Entity: Entity{ID: 2, Kind: EntityKindStaticActor, Name: "Guard"}, Position: NewPosition(1, -1, -201), RaceNum: 20300}
+	check := func(want map[SectorKey][]uint64) {
+		t.Helper()
+		field := reflect.ValueOf(index).Elem().FieldByName("sectorByKey")
+		if !field.IsValid() {
+			t.Fatal("missing maintained sector occupancy index")
+		}
+		got := make(map[SectorKey][]uint64)
+		for _, key := range field.MapKeys() {
+			k := SectorKey{MapIndex: uint32(key.FieldByName("MapIndex").Uint()), SX: int32(key.FieldByName("SX").Int()), SY: int32(key.FieldByName("SY").Int())}
+			bucket := field.MapIndex(key)
+			for _, id := range bucket.MapKeys() {
+				got[k] = append(got[k], id.Uint())
+			}
+			sort.Slice(got[k], func(i, j int) bool { return got[k][i] < got[k][j] })
+		}
+		if !reflect.DeepEqual(got, want) {
+			t.Fatalf("sector occupancy got %v want %v", got, want)
+		}
+		for key, ids := range want {
+			copyIDs := index.SectorEntityIDs(key)
+			if !reflect.DeepEqual(copyIDs, ids) {
+				t.Fatalf("sector lookup %v got %v want %v", key, copyIDs, ids)
+			}
+			copyIDs[0] = 999
+			if !reflect.DeepEqual(index.SectorEntityIDs(key), ids) {
+				t.Fatal("lookup leaked internal state")
+			}
+		}
+	}
+	if !index.Register(player) || !index.RegisterStatic(actor) {
+		t.Fatal("registration failed")
+	}
+	check(map[SectorKey][]uint64{{MapIndex: 1, SX: -1, SY: -2}: {1, 2}})
+	player.Character.X = 0
+	if !index.Update(player) || !index.Update(player) {
+		t.Fatal("player edge update failed")
+	}
+	check(map[SectorKey][]uint64{{MapIndex: 1, SX: 0, SY: -2}: {1}, {MapIndex: 1, SX: -1, SY: -2}: {2}})
+	player.Character.MapIndex = 42
+	actor.Position = NewPosition(42, 0, -201)
+	if !index.Update(player) || !index.UpdateStatic(actor) {
+		t.Fatal("transfer failed")
+	}
+	check(map[SectorKey][]uint64{{MapIndex: 42, SX: 0, SY: -2}: {1, 2}})
+	if len(index.Snapshot()) != 1 {
+		t.Fatal("map occupancy changed")
+	}
+	if _, ok := index.Remove(1); !ok {
+		t.Fatal("player removal failed")
+	}
+	check(map[SectorKey][]uint64{{MapIndex: 42, SX: 0, SY: -2}: {2}})
+	if _, ok := index.RemoveStatic(2); !ok {
+		t.Fatal("actor removal failed")
+	}
+	check(map[SectorKey][]uint64{})
+}
 
 func TestMapIndexRegistersPlayersIntoEffectiveMapBuckets(t *testing.T) {
 	index := NewMapIndex(NewBootstrapTopology(0))
