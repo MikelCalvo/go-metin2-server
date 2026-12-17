@@ -3075,6 +3075,10 @@ func (r *sharedWorldRegistry) clearSelectedCombatTargetsLocked(targetVID uint32,
 }
 
 func (r *sharedWorldRegistry) clearSelectedCombatTargetsWithMarkerLocked(targetVID uint32, excludeEntityID uint64, deleteMarker bool) {
+	r.clearSelectedCombatTargetsWithMarkerPolicyLocked(targetVID, excludeEntityID, deleteMarker, false)
+}
+
+func (r *sharedWorldRegistry) clearSelectedCombatTargetsWithMarkerPolicyLocked(targetVID uint32, excludeEntityID uint64, deleteMarker, liveOnly bool) {
 	if r == nil || targetVID == 0 || len(r.sessionCombatTargets) == 0 {
 		return
 	}
@@ -3084,10 +3088,19 @@ func (r *sharedWorldRegistry) clearSelectedCombatTargetsWithMarkerLocked(targetV
 			continue
 		}
 		markerVID := r.sessionCombatMarkers[entityID]
+		markerEligible := true
+		if liveOnly {
+			character, live := r.playerCharacter(entityID)
+			_, connected := r.sessionEntryLocked(entityID)
+			markerEligible = connected && live && !characterAtBootstrapHPFloor(character)
+		}
 		r.clearSessionCombatTargetLocked(entityID)
+		if deleteMarker && liveOnly {
+			delete(r.sessionCombatMarkers, entityID)
+		}
 		if clearTargetRaw != nil {
 			frames := [][]byte{clearTargetRaw}
-			if deleteMarker && markerVID == targetVID {
+			if deleteMarker && markerEligible && markerVID == targetVID {
 				frames = append(frames, combatproto.EncodeServerTargetDelete(combatproto.ServerTargetDeletePacket{ID: int32(markerVID)}))
 				delete(r.sessionCombatMarkers, entityID)
 			}
@@ -6408,7 +6421,7 @@ func (r *sharedWorldRegistry) StepSpawnGroupReturnHome(entityID uint64, maxStep 
 		r.markProximityAggroSuppressLocked(updated.Entity.ID, engagedBy)
 	}
 	if targetVID, ok := worldruntime.StaticActorVisibilityVID(actor); ok {
-		r.clearSelectedCombatTargetsLocked(targetVID, 0)
+		r.clearSelectedCombatTargetsWithMarkerPolicyLocked(targetVID, 0, sameMapReturn, true)
 	}
 	return r.spawnGroupReturnStepSnapshotLocked(updated, plan), true
 }

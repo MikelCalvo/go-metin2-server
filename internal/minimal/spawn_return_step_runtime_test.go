@@ -15,6 +15,259 @@ import (
 	"github.com/MikelCalvo/go-metin2-server/internal/worldruntime"
 )
 
+func TestReturnStepMarkerDeleteCases(t *testing.T) {
+	for _, tc := range []struct {
+		name, actorName, state string
+		pending                bool
+	}{
+		{"pending", "ReturnMarkerMob", "live", true},
+		{"drained", "ReturnMarkerMob", "live", false},
+		{"unmarked", "ActorNameExactlyThirtyThreeBytes!", "live", false},
+		{"dead-owner", "ReturnMarkerMob", "dead", false},
+		{"disconnected", "ReturnMarkerMob", "disconnected", false},
+		{"detached-session", "ReturnMarkerMob", "detached", false},
+		{"failed-save", "ReturnMarkerMob", "failed", false},
+		{"noop", "ReturnMarkerMob", "noop", false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			store := loginticket.NewFileStore(t.TempDir())
+			owner := peerVisibilityCharacter("StepMarkerOwner", 0x01030201, 0x02040201, 1700, 2800, 0, 101, 201)
+			peer := peerVisibilityCharacter("StepMarkerPeer", 0x01030202, 0x02040202, 1720, 2800, 0, 102, 202)
+			bystander := peerVisibilityCharacter("StepMarkerBystander", 0x01030203, 0x02040203, 1740, 2800, 0, 103, 203)
+			owner.MapIndex, peer.MapIndex, bystander.MapIndex = 42, 42, 42
+			issuePeerTicket(t, store, "step-marker-owner", 0xA1010101, owner)
+			issuePeerTicket(t, store, "step-marker-peer", 0xA2020202, peer)
+			issuePeerTicket(t, store, "step-marker-bystander", 0xA3030303, bystander)
+			runtime, err := newGameRuntimeWithAccountStoreAndContentStores(config.Service{LegacyAddr: ":13000", PublicAddr: "127.0.0.1"}, store, nil, staticstore.NewMemoryStore(), interactionstore.NewMemoryStore())
+			if err != nil {
+				t.Fatal(err)
+			}
+			_, err = runtime.ImportContentBundle(contentbundle.Bundle{SpawnGroups: []contentbundle.SpawnGroup{{Ref: "practice.step_marker", Name: tc.actorName, MapIndex: 42, X: 1700, Y: 2800, RaceNum: 20350, CombatProfile: string(worldruntime.StaticActorCombatProfilePracticeMob)}}})
+			if err != nil {
+				t.Fatal(err)
+			}
+			group, ok := runtime.SpawnGroupByRef("practice.step_marker")
+			if !ok {
+				t.Fatal("missing actor")
+			}
+			flow, _ := enterGameWithLoginTicket(t, runtime.SessionFactory(), "step-marker-owner", 0xA1010101)
+			defer closeSessionFlow(t, flow)
+			peerFlow, _ := enterGameWithLoginTicket(t, runtime.SessionFactory(), "step-marker-peer", 0xA2020202)
+			defer closeSessionFlow(t, peerFlow)
+			bystanderFlow, _ := enterGameWithLoginTicket(t, runtime.SessionFactory(), "step-marker-bystander", 0xA3030303)
+			defer closeSessionFlow(t, bystanderFlow)
+			flushServerFrames(t, flow)
+			flushServerFrames(t, peerFlow)
+			flushServerFrames(t, bystanderFlow)
+			vid := uint32(group.EntityID)
+			selected, err := flow.HandleClientFrame(decodeSingleFrame(t, combatproto.EncodeClientTarget(combatproto.ClientTargetPacket{TargetVID: vid})))
+			if err != nil || len(selected) != 1 {
+				t.Fatalf("select: %d %v", len(selected), err)
+			}
+			peerSelected := tc.state == "live" && len(tc.actorName) <= 32
+			if peerSelected {
+				// Model engagement release while preserving the first accepted selection;
+				// proximity aggro otherwise rejects a second selector in this fixture.
+				runtime.sharedWorld.mu.Lock()
+				delete(runtime.sharedWorld.staticActorCombatEngagedBy, group.EntityID)
+				delete(runtime.sharedWorld.proximityEngagedBy, group.EntityID)
+				runtime.sharedWorld.mu.Unlock()
+				selected, err = peerFlow.HandleClientFrame(decodeSingleFrame(t, combatproto.EncodeClientTarget(combatproto.ClientTargetPacket{TargetVID: vid})))
+				if err != nil || len(selected) != 1 {
+					t.Fatalf("peer select: %d %v", len(selected), err)
+				}
+			}
+			if !tc.pending {
+				flushServerFrames(t, flow)
+				flushServerFrames(t, peerFlow)
+			}
+			if tc.state == "dead" {
+				entity, ok := runtime.sharedWorld.playerEntityByName("StepMarkerOwner")
+				if !ok {
+					t.Fatal("owner missing")
+				}
+				owner.Points[bootstrapPlayerPointValueIndex] = 0
+				runtime.sharedWorld.UpdateCharacter(entity.Entity.ID, owner)
+			}
+			if tc.state == "disconnected" {
+				entity, ok := runtime.sharedWorld.playerEntityByName("StepMarkerOwner")
+				if !ok {
+					t.Fatal("owner missing")
+				}
+				runtime.sharedWorld.Leave(entity.Entity.ID)
+				runtime.sharedWorld.mu.Lock()
+				_, selected := runtime.sharedWorld.sessionCombatTargets[entity.Entity.ID]
+				_, marked := runtime.sharedWorld.sessionCombatMarkers[entity.Entity.ID]
+				_, connected := runtime.sharedWorld.sessionEntryLocked(entity.Entity.ID)
+				runtime.sharedWorld.mu.Unlock()
+				if selected || marked || connected {
+					t.Fatalf("Leave retained selection=%v marker=%v session=%v", selected, marked, connected)
+				}
+				flushServerFrames(t, flow)
+				flushServerFrames(t, peerFlow)
+				flushServerFrames(t, bystanderFlow)
+			}
+			if tc.state == "detached" {
+				// Simulated stale selector; normal Leave removes selection and marker atomically.
+				entity, ok := runtime.sharedWorld.playerEntityByName("StepMarkerOwner")
+				if !ok {
+					t.Fatal("owner missing")
+				}
+				runtime.sharedWorld.mu.Lock()
+				_, removed := runtime.sharedWorld.sessionDirectory.Remove(entity.Entity.ID)
+				runtime.sharedWorld.mu.Unlock()
+				if !removed {
+					t.Fatal("session not removed")
+				}
+			}
+			if tc.state != "noop" {
+				runtime.sharedWorld.mu.Lock()
+				actor, ok := runtime.sharedWorld.entities.StaticActor(group.EntityID)
+				if !ok {
+					runtime.sharedWorld.mu.Unlock()
+					t.Fatal("missing actor")
+				}
+				actor.Position = worldruntime.NewPosition(42, 2302, 2800)
+				_, ok = runtime.sharedWorld.entities.UpdateStaticActor(actor)
+				runtime.sharedWorld.mu.Unlock()
+				if !ok {
+					t.Fatal("drift")
+				}
+			}
+			if tc.state == "failed" {
+				runtime.staticStore = &failingStaticActorStore{}
+			}
+			_, ok = runtime.StepSpawnGroupReturnHome(group.EntityID, 100)
+			if ok == (tc.state == "failed") {
+				t.Fatalf("step success=%v", ok)
+			}
+			frames := flushServerFrames(t, flow)
+			if tc.state == "failed" || tc.state == "noop" || tc.state == "disconnected" || tc.state == "detached" {
+				if len(frames) != 0 {
+					t.Fatalf("unexpected frames: %d", len(frames))
+				}
+				if tc.state == "failed" || tc.state == "noop" {
+					entity, found := runtime.sharedWorld.playerEntityByName("StepMarkerOwner")
+					if !found {
+						t.Fatal("owner missing after unsuccessful step")
+					}
+					runtime.sharedWorld.mu.Lock()
+					selected := runtime.sharedWorld.sessionCombatTargets[entity.Entity.ID]
+					marker := runtime.sharedWorld.sessionCombatMarkers[entity.Entity.ID]
+					runtime.sharedWorld.mu.Unlock()
+					if selected != vid || marker != vid {
+						t.Fatalf("unsuccessful step changed selection=%d marker=%d, want %d", selected, marker, vid)
+					}
+					if n := len(flushServerFrames(t, peerFlow)); n != 0 {
+						t.Fatalf("peer frames: %d", n)
+					}
+					if n := len(flushServerFrames(t, bystanderFlow)); n != 0 {
+						t.Fatalf("bystander frames: %d", n)
+					}
+				}
+				if tc.state == "detached" {
+					entity, _ := runtime.sharedWorld.playerEntityByName("StepMarkerOwner")
+					runtime.sharedWorld.mu.Lock()
+					_, selected := runtime.sharedWorld.sessionCombatTargets[entity.Entity.ID]
+					_, marked := runtime.sharedWorld.sessionCombatMarkers[entity.Entity.ID]
+					runtime.sharedWorld.mu.Unlock()
+					if selected || marked {
+						t.Fatalf("detached owner retained selection=%v marker=%v", selected, marked)
+					}
+				}
+				return
+			}
+			i := 0
+			if tc.pending {
+				if len(frames) == 0 {
+					t.Fatal("missing pending create")
+				}
+				p, err := combatproto.DecodeServerTargetCreateNew(decodeSingleFrame(t, frames[0]))
+				if err != nil || p.ID != int32(vid) {
+					t.Fatalf("create=%+v %v", p, err)
+				}
+				i++
+			}
+			if tc.state != "dead" {
+				if len(frames) < i+2 {
+					t.Fatalf("missing movement: %d", len(frames))
+				}
+				if _, err := movep.DecodeMoveAck(decodeSingleFrame(t, frames[i])); err != nil {
+					t.Fatal(err)
+				}
+				i++
+				if _, err := worldproto.DecodeChangeSpeed(decodeSingleFrame(t, frames[i])); err != nil {
+					t.Fatal(err)
+				}
+				i++
+			}
+			if len(frames) <= i {
+				t.Fatalf("missing clear: %d", len(frames))
+			}
+			clear, err := combatproto.DecodeServerTarget(decodeSingleFrame(t, frames[i]))
+			if err != nil || clear.TargetVID != 0 || clear.HPPercent != 0 {
+				t.Fatalf("clear=%+v %v", clear, err)
+			}
+			i++
+			if tc.state == "live" && len(tc.actorName) <= 32 {
+				assertSelfOnlyTargetDelete(t, frames[i:], int32(vid))
+			} else if len(frames) != i {
+				t.Fatalf("unexpected marker: %d", len(frames)-i)
+			}
+			assertMoveSpeed := func(label string, frames [][]byte) {
+				t.Helper()
+				if len(frames) != 2 {
+					t.Fatalf("%s: expected only move and speed, got %d", label, len(frames))
+				}
+				if _, err := movep.DecodeMoveAck(decodeSingleFrame(t, frames[0])); err != nil {
+					t.Fatal(err)
+				}
+				if _, err := worldproto.DecodeChangeSpeed(decodeSingleFrame(t, frames[1])); err != nil {
+					t.Fatal(err)
+				}
+			}
+			peerFrames := flushServerFrames(t, peerFlow)
+			if peerSelected {
+				j := 0
+				if tc.pending {
+					if len(peerFrames) == 0 {
+						t.Fatal("peer missing create")
+					}
+					p, err := combatproto.DecodeServerTargetCreateNew(decodeSingleFrame(t, peerFrames[0]))
+					if err != nil || p.ID != int32(vid) {
+						t.Fatalf("peer create=%+v %v", p, err)
+					}
+					j++
+				}
+				if len(peerFrames) != j+4 {
+					t.Fatalf("peer frames=%d", len(peerFrames))
+				}
+				assertMoveSpeed("peer", peerFrames[j:j+2])
+				clear, err := combatproto.DecodeServerTarget(decodeSingleFrame(t, peerFrames[j+2]))
+				if err != nil || clear.TargetVID != 0 || clear.HPPercent != 0 {
+					t.Fatalf("peer clear=%+v %v", clear, err)
+				}
+				assertSelfOnlyTargetDelete(t, peerFrames[j+3:], int32(vid))
+			} else {
+				assertMoveSpeed("peer", peerFrames)
+			}
+			assertMoveSpeed("bystander", flushServerFrames(t, bystanderFlow))
+			if _, ok := runtime.StepSpawnGroupReturnHome(group.EntityID, 100); !ok {
+				t.Fatal("repeat step")
+			}
+			if tc.state == "dead" {
+				if n := len(flushServerFrames(t, flow)); n != 0 {
+					t.Fatalf("dead owner repeat frames: %d", n)
+				}
+			} else {
+				assertMoveSpeed("owner repeat", flushServerFrames(t, flow))
+			}
+			assertMoveSpeed("peer repeat", flushServerFrames(t, peerFlow))
+			assertMoveSpeed("bystander repeat", flushServerFrames(t, bystanderFlow))
+		})
+	}
+}
+
 // One successful same-map return-step MOVE must also queue one retained-viewer
 // CHANGE_SPEED for the actor VID using the already-owned CHARACTER_ADD /
 // CHARACTER_UPDATE default moving_speed. This does not invent a sit/walk
