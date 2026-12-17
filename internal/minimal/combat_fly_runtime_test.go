@@ -388,8 +388,8 @@ func TestGameSessionFlowAddFlyTargetingSelectedDummyEchoesToVisiblePeer(t *testi
 		if extra := flushServerFrames(t, ownerFlow); len(extra) != 0 {
 			t.Fatalf("accepted add-fly queued duplicate owner frames: %d", len(extra))
 		}
-		if extra := flushServerFrames(t, peerFlow); len(extra) != 1 || string(extra[0]) != string(out[0]) {
-			t.Fatalf("accepted add-fly must queue exactly the owner echo (not CREATE_FLY) to peer: %d frames", len(extra))
+		if extra := flushServerFrames(t, peerFlow); len(extra) != 2 || string(extra[0]) != string(out[0]) || string(extra[1]) != string(out[1]) {
+			t.Fatalf("accepted add-fly must queue echo then CREATE_FLY to peer: %d frames", len(extra))
 		}
 		if extra := flushServerFrames(t, floorFlow); len(extra) != 0 {
 			t.Fatalf("zero-HP peer received ADD_FLY: %d frames", len(extra))
@@ -397,8 +397,8 @@ func TestGameSessionFlowAddFlyTargetingSelectedDummyEchoesToVisiblePeer(t *testi
 		if extra := flushServerFrames(t, farFlow); len(extra) != 0 {
 			t.Fatalf("out-of-visibility peer received ADD_FLY: %d frames", len(extra))
 		}
-		if extra := flushServerFrames(t, targetOnlyFlow); len(extra) != 0 {
-			t.Fatalf("peer outside shooter visibility received ADD_FLY: %d frames", len(extra))
+		if extra := flushServerFrames(t, targetOnlyFlow); len(extra) != 1 || string(extra[0]) != string(out[1]) {
+			t.Fatalf("target-only peer must receive only CREATE_FLY: %d frames", len(extra))
 		}
 	}
 	attack, err := ownerFlow.HandleClientFrame(decodeSingleFrame(t, combatproto.EncodeClientAttack(combatproto.ClientAttackPacket{AttackType: combatproto.ClientAttackTypeNormal, TargetVID: targetVID})))
@@ -433,6 +433,106 @@ func TestGameSessionFlowAddFlyTargetingSelectedDummyEchoesToVisiblePeer(t *testi
 	}
 	if extra := flushServerFrames(t, peerFlow); len(extra) != 0 {
 		t.Fatalf("invisible add-fly queued peer frames: %d", len(extra))
+	}
+}
+
+// blockingFlySink holds the peer enqueue open while a visibility change competes
+// for the registry lock. Each call records one indivisible pending-frame batch.
+type blockingFlySink struct {
+	delegate worldruntime.SessionFrameSink
+	entered  chan [][]byte
+	release  chan struct{}
+}
+
+func (s *blockingFlySink) Enqueue(frames [][]byte) {
+	s.entered <- frames
+	<-s.release
+	s.delegate.Enqueue(frames)
+}
+
+func TestAddFlyPeerBatchIsAtomicAgainstVisibilityChange(t *testing.T) {
+	store := loginticket.NewFileStore(t.TempDir())
+	owner := peerVisibilityCharacter("AtomicFlyOwner", 0x01030281, 0x02040281, 1100, 2100, 0, 101, 201)
+	peer := peerVisibilityCharacter("AtomicFlyPeer", 0x01030282, 0x02040282, 1120, 2100, 0, 102, 202)
+	issuePeerTicket(t, store, "atomic-fly-owner", 0x91919081, owner)
+	issuePeerTicket(t, store, "atomic-fly-peer", 0x92929082, peer)
+	runtime, err := newGameRuntimeWithAccountStore(config.Service{LegacyAddr: ":13000", PublicAddr: "127.0.0.1", VisibilityMode: "radius", VisibilityRadius: 400, VisibilitySectorSize: 200}, store, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	actor, ok := runtime.sharedWorld.RegisterStaticActorWithCombatKind(0, "AtomicFlyDummy", bootstrapMapIndex, 1200, 2200, 20350, worldruntime.StaticActorCombatKindTrainingDummy)
+	if !ok {
+		t.Fatal("register dummy")
+	}
+	ownerFlow, _ := enterGameWithLoginTicket(t, runtime.SessionFactory(), "atomic-fly-owner", 0x91919081)
+	defer closeSessionFlow(t, ownerFlow)
+	peerFlow, _ := enterGameWithLoginTicket(t, runtime.SessionFactory(), "atomic-fly-peer", 0x92929082)
+	defer closeSessionFlow(t, peerFlow)
+	flushServerFrames(t, ownerFlow)
+	flushServerFrames(t, peerFlow)
+	vid := uint32(actor.EntityID)
+	if out, err := ownerFlow.HandleClientFrame(decodeSingleFrame(t, combatproto.EncodeClientTarget(combatproto.ClientTargetPacket{TargetVID: vid}))); err != nil || len(out) != 1 {
+		t.Fatalf("select: %d %v", len(out), err)
+	}
+	flushSelfOnlyTargetCreateNew(t, ownerFlow, "AtomicFlyDummy", vid)
+	peerEntity, ok := runtime.sharedWorld.entities.PlayerByVID(peer.VID)
+	if !ok {
+		t.Fatal("peer entity missing")
+	}
+	entry, ok := runtime.sharedWorld.sessionDirectory.Lookup(peerEntity.Entity.ID)
+	if !ok || entry.FrameSink == nil {
+		t.Fatal("peer sink missing")
+	}
+	sink := &blockingFlySink{delegate: entry.FrameSink, entered: make(chan [][]byte, 2), release: make(chan struct{})}
+	entry.FrameSink = sink
+	if !runtime.sharedWorld.sessionDirectory.Replace(peerEntity.Entity.ID, entry) {
+		t.Fatal("replace peer sink")
+	}
+	released := false
+	defer func() {
+		if !released {
+			close(sink.release)
+		}
+	}()
+	frame := decodeSingleFrame(t, combatproto.EncodeClientAddFlyTargeting(combatproto.ClientFlyTargetingPacket{TargetVID: vid}))
+	done := make(chan struct{})
+	go func() { defer close(done); _, _ = ownerFlow.HandleClientFrame(frame) }()
+	var batch [][]byte
+	select {
+	case batch = <-sink.entered:
+	case <-time.After(5 * time.Second):
+		t.Fatal("peer enqueue not reached")
+	}
+	// Start a competing target visibility transition while the batch is held.
+	moveStarted := make(chan struct{})
+	moveDone := make(chan bool, 1)
+	go func() {
+		close(moveStarted)
+		_, ok := runtime.UpdateStaticActor(actor.EntityID, "AtomicFlyDummy", bootstrapMapIndex, 50000, 50000, 20350)
+		moveDone <- ok
+	}()
+	<-moveStarted
+	if runtime.sharedWorld.mu.TryLock() {
+		runtime.sharedWorld.mu.Unlock()
+		t.Error("visibility changed outside registry lock")
+	}
+	if len(batch) != 2 {
+		t.Errorf("peer enqueue must contain echo and fly in one batch, got %d", len(batch))
+	}
+	close(sink.release)
+	released = true
+	select {
+	case <-done:
+	case <-time.After(5 * time.Second):
+		t.Fatal("add-fly did not finish")
+	}
+	select {
+	case ok := <-moveDone:
+		if !ok {
+			t.Error("visibility transition failed")
+		}
+	case <-time.After(5 * time.Second):
+		t.Fatal("visibility transition did not finish")
 	}
 }
 

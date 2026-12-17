@@ -4391,6 +4391,38 @@ func (r *sharedWorldRegistry) EnqueueStaticActorFramesToVisiblePeers(actorEntity
 	return r.enqueueStaticActorFrames(actorEntityID, excludeEntityID, frames, false)
 }
 
+// enqueueStaticActorFlyCompanions decides both deliveries under one visibility
+// snapshot. A target-only viewer retains CREATE_FLY without the shooter echo.
+func (r *sharedWorldRegistry) enqueueStaticActorFlyCompanions(actorEntityID, shooterID uint64, echo, fly []byte) int {
+	if r == nil || r.entities == nil || actorEntityID == 0 || shooterID == 0 || len(echo) == 0 || len(fly) == 0 {
+		return 0
+	}
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	actor, ok := r.entities.StaticActor(actorEntityID)
+	if !ok {
+		return 0
+	}
+	shooter, ok := r.entities.Player(shooterID)
+	if !ok {
+		return 0
+	}
+	delivered := 0
+	for _, target := range r.scopesLocked().VisibleTargetsForStaticActor(actor) {
+		if target.Entity.ID == shooterID || characterAtBootstrapHPFloor(target.Character) {
+			continue
+		}
+		frames := [][]byte{fly}
+		if r.topology.SharesVisibleWorld(target.Character, shooter.Character) {
+			frames = [][]byte{echo, fly}
+		}
+		if r.enqueueToEntityLocked(target.Entity.ID, frames) {
+			delivered++
+		}
+	}
+	return delivered
+}
+
 func (r *sharedWorldRegistry) enqueueStaticActorFrames(actorEntityID uint64, excludeEntityID uint64, frames [][]byte, requireVisibleShooter bool) int {
 	if r == nil || r.entities == nil || actorEntityID == 0 || len(frames) == 0 {
 		return 0
