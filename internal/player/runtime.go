@@ -1308,6 +1308,22 @@ const WeaponItemUseWireCell inventory.SlotIndex = inventory.CarriedInventorySlot
 
 func ownedWornItemUseEquipSlot(slot inventory.SlotIndex) (inventory.EquipmentSlot, bool) {
 	switch slot {
+	case inventory.CarriedInventorySlotCount + 0:
+		return inventory.EquipmentSlotBody, true
+	case inventory.CarriedInventorySlotCount + 1:
+		return inventory.EquipmentSlotHead, true
+	case inventory.CarriedInventorySlotCount + 2:
+		return inventory.EquipmentSlotShoes, true
+	case inventory.CarriedInventorySlotCount + 3:
+		return inventory.EquipmentSlotWrist, true
+	case inventory.CarriedInventorySlotCount + 5:
+		return inventory.EquipmentSlotNeck, true
+	case inventory.CarriedInventorySlotCount + 6:
+		return inventory.EquipmentSlotEar, true
+	case inventory.CarriedInventorySlotCount + 9:
+		return inventory.EquipmentSlotArrow, true
+	case inventory.CarriedInventorySlotCount + 20:
+		return inventory.EquipmentSlotHair, true
 	case WeaponItemUseWireCell:
 		return inventory.EquipmentSlotWeapon, true
 	case Unique1ItemUseWireCell:
@@ -1328,19 +1344,13 @@ func OwnedWornItemUseEquipSlot(slot inventory.SlotIndex) (inventory.EquipmentSlo
 // OwnedWornItemUseWearIndex reports the legacy wear index for an owned
 // worn-cell ITEM_USE address. Unsupported wear cells stay fail-closed.
 func OwnedWornItemUseWearIndex(slot inventory.SlotIndex) (uint16, bool) {
-	switch slot {
-	case WeaponItemUseWireCell:
-		return WeaponItemUseWearIndex, true
-	case Unique1ItemUseWireCell:
-		return Unique1ItemUseWearIndex, true
-	case Unique2ItemUseWireCell:
-		return Unique2ItemUseWearIndex, true
-	default:
+	if !IsOwnedWornItemUseCell(slot) {
 		return 0, false
 	}
+	return uint16(slot - inventory.CarriedInventorySlotCount), true
 }
 
-// IsOwnedWornItemUseCell reports whether slot is weapon, unique1 or unique2.
+// IsOwnedWornItemUseCell reports whether slot is an approved worn-use address.
 func IsOwnedWornItemUseCell(slot inventory.SlotIndex) bool {
 	_, ok := ownedWornItemUseEquipSlot(slot)
 	return ok

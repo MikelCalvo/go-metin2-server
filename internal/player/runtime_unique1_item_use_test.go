@@ -139,7 +139,7 @@ func TestRuntimeUseItemRejectsOtherWornCellsWithoutMutation(t *testing.T) {
 		Points: [255]int32{1: 700},
 		Equipment: []inventory.ItemInstance{
 			{ID: 21, Vnum: 27001, Count: 2, Equipped: true, EquipSlot: inventory.EquipmentSlotWeapon},
-			{ID: 22, Vnum: 27001, Count: 2, Equipped: true, EquipSlot: inventory.EquipmentSlotHead},
+			{ID: 22, Vnum: 27001, Count: 2, Equipped: true, EquipSlot: inventory.EquipmentSlotShield},
 			{ID: 23, Vnum: 27001, Count: 2, Equipped: true, EquipSlot: inventory.EquipmentSlotUnique2},
 		},
 	}
@@ -148,9 +148,9 @@ func TestRuntimeUseItemRejectsOtherWornCellsWithoutMutation(t *testing.T) {
 	before := runtime.LiveCharacter()
 
 	for _, slot := range []inventory.SlotIndex{
-		inventory.CarriedInventorySlotCount,
-		inventory.CarriedInventorySlotCount + 1,
 		inventory.CarriedInventorySlotCount + 10,
+		inventory.CarriedInventorySlotCount + 11,
+		inventory.CarriedInventorySlotCount + 19,
 	} {
 		if result, ok := runtime.UseItem(slot, template); ok {
 			t.Fatalf("expected worn cell %d use to fail closed, got %+v", slot, result)

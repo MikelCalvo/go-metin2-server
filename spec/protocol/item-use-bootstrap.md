@@ -11,14 +11,16 @@ It does **not** yet define the full legacy item-use surface.
 
 The authored item-template snapshot boundary that feeds this runtime path is documented separately in `item-template-store-bootstrap.md`. In particular, malformed snapshots and snapshots with unknown JSON fields fail closed rather than booting while silently ignoring unowned item metadata. Durable account snapshots are likewise guarded on save: carried inventory and equipment item instances must validate, so zero-count or otherwise malformed persisted item state cannot be written back as an authoritative account snapshot.
 
+## Approved worn direct-use batch (contract freeze)
+
+In addition to weapon and unique1/unique2, direct `ITEM_USE` and `/use_item` accept exactly these existing INVENTORY wear cells: body 90, head 91, shoes 92, wrist 93, neck 95, ear 96, arrow 99, and costume-hair 110. Each uses the existing non-equippable `use_effect` rules, point mutation and item refresh, with worn quickslots unchanged even on last-stack removal. Empty, duplicate, malformed and locked occupancy, floor, invalid/equippable templates and all existing guards remain fail-closed. Persistence failure rolls back; stale sessions remain self-local and cannot change the authoritative owner; reconnect restores the persisted result. No additional peer appearance update, packet, effect, or other wear cell is authorized. The batch extends the older enumerations below, which describe the prior three-cell baseline.
+
 ## Scope
 
 This first contract applies only to:
 - the currently selected character already in `GAME`
 - one carried-inventory consumable path
-- one first worn-cell companion on unique1 (`cell = 97`)
-- one second worn-cell companion on unique2 (`cell = 98`)
-- one third worn-cell companion on weapon (`cell = 94`)
+- worn-cell companions weapon (`94`), unique1 (`97`), unique2 (`98`) and the approved eight-cell batch above
 - self-only point/state change and item refresh
 - existing direct-use peer effect and the narrow weapon-removal appearance update below
 
