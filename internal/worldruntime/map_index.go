@@ -22,6 +22,8 @@ type MapIndex struct {
 	staticByEntityID             map[uint64]StaticEntity
 	effectiveStaticMapByEntityID map[uint64]uint32
 	staticByMapIndex             map[uint32]map[uint64]StaticEntity
+	sectorByKey                  map[SectorKey]map[uint64]uint8
+	sectorByEntityID             map[uint64]map[SectorKey]uint8
 }
 
 func NewMapIndex(topology BootstrapTopology) *MapIndex {
@@ -33,7 +35,79 @@ func NewMapIndex(topology BootstrapTopology) *MapIndex {
 		staticByEntityID:             make(map[uint64]StaticEntity),
 		effectiveStaticMapByEntityID: make(map[uint64]uint32),
 		staticByMapIndex:             make(map[uint32]map[uint64]StaticEntity),
+		sectorByKey:                  make(map[SectorKey]map[uint64]uint8),
 	}
+}
+
+const sectorOccupancySize int32 = 200
+
+const (
+	sectorPlayer uint8 = 1 << iota
+	sectorStatic
+)
+
+func (m *MapIndex) addSectorPresenceLocked(id uint64, position Position, kind uint8) {
+	position.MapIndex = m.topology.EffectiveMapIndex(loginticket.Character{MapIndex: position.MapIndex})
+	key := SectorKeyForPosition(position, sectorOccupancySize)
+	if m.sectorByKey == nil {
+		m.sectorByKey = make(map[SectorKey]map[uint64]uint8)
+	}
+	if m.sectorByKey[key] == nil {
+		m.sectorByKey[key] = make(map[uint64]uint8)
+	}
+	m.sectorByKey[key][id] |= kind
+	if m.sectorByEntityID == nil {
+		m.sectorByEntityID = make(map[uint64]map[SectorKey]uint8)
+	}
+	if m.sectorByEntityID[id] == nil {
+		m.sectorByEntityID[id] = make(map[SectorKey]uint8)
+	}
+	m.sectorByEntityID[id][key] |= kind
+}
+
+func (m *MapIndex) removeSectorPresenceLocked(id uint64, kind uint8) {
+	for key, memberships := range m.sectorByEntityID[id] {
+		if memberships&kind == 0 {
+			continue
+		}
+		bucket := m.sectorByKey[key]
+		if flags, ok := bucket[id]; ok {
+			flags &^= kind
+			if flags == 0 {
+				delete(bucket, id)
+			} else {
+				bucket[id] = flags
+			}
+			if len(bucket) == 0 {
+				delete(m.sectorByKey, key)
+			}
+		}
+		memberships &^= kind
+		if memberships == 0 {
+			delete(m.sectorByEntityID[id], key)
+		} else {
+			m.sectorByEntityID[id][key] = memberships
+		}
+	}
+	if len(m.sectorByEntityID[id]) == 0 {
+		delete(m.sectorByEntityID, id)
+	}
+}
+
+// SectorEntityIDs returns a sorted copy of the IDs in a bookkeeping sector.
+func (m *MapIndex) SectorEntityIDs(key SectorKey) []uint64 {
+	if m == nil {
+		return nil
+	}
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	key.MapIndex = m.topology.EffectiveMapIndex(loginticket.Character{MapIndex: key.MapIndex})
+	ids := make([]uint64, 0, len(m.sectorByKey[key]))
+	for id := range m.sectorByKey[key] {
+		ids = append(ids, id)
+	}
+	sort.Slice(ids, func(i, j int) bool { return ids[i] < ids[j] })
+	return ids
 }
 
 func (m *MapIndex) Register(player PlayerEntity) bool {
@@ -67,6 +141,7 @@ func (m *MapIndex) Register(player PlayerEntity) bool {
 		m.byMapIndex[mapIndex] = bucket
 	}
 	bucket[player.Entity.ID] = clonePlayerEntity(player)
+	m.addSectorPresenceLocked(player.Entity.ID, player.Position(), sectorPlayer)
 	return true
 }
 
@@ -104,6 +179,7 @@ func (m *MapIndex) Update(player PlayerEntity) bool {
 		m.byMapIndex[nextMapIndex] = bucket
 	}
 	bucket[player.Entity.ID] = clonePlayerEntity(player)
+	m.addSectorPresenceLocked(player.Entity.ID, player.Position(), sectorPlayer)
 	return true
 }
 
@@ -142,6 +218,7 @@ func (m *MapIndex) Remove(entityID uint64) (PlayerEntity, bool) {
 }
 
 func (m *MapIndex) removePlayerMapPresenceLocked(entityID uint64) {
+	m.removeSectorPresenceLocked(entityID, sectorPlayer)
 	delete(m.effectiveMapByEntityID, entityID)
 	for mapIndex, bucket := range m.byMapIndex {
 		if _, ok := bucket[entityID]; !ok {
@@ -302,6 +379,7 @@ func (m *MapIndex) repairPlayerMapPresenceLocked(player PlayerEntity) {
 		m.byMapIndex[mapIndex] = bucket
 	}
 	bucket[player.Entity.ID] = clonePlayerEntity(player)
+	m.addSectorPresenceLocked(player.Entity.ID, player.Position(), sectorPlayer)
 }
 
 func (m *MapIndex) repairMisplacedPlayerMapPresenceLocked() {
@@ -598,6 +676,7 @@ func (m *MapIndex) RegisterStatic(actor StaticEntity) bool {
 		m.staticByMapIndex[mapIndex] = bucket
 	}
 	bucket[actor.Entity.ID] = actor
+	m.addSectorPresenceLocked(actor.Entity.ID, actor.Position, sectorStatic)
 	return true
 }
 
@@ -633,6 +712,7 @@ func (m *MapIndex) UpdateStatic(actor StaticEntity) bool {
 		m.staticByMapIndex[nextMapIndex] = bucket
 	}
 	bucket[actor.Entity.ID] = actor
+	m.addSectorPresenceLocked(actor.Entity.ID, actor.Position, sectorStatic)
 	return true
 }
 
@@ -779,6 +859,7 @@ func (m *MapIndex) repairStaticMapPresenceLocked(actor StaticEntity) {
 		m.staticByMapIndex[mapIndex] = bucket
 	}
 	bucket[actor.Entity.ID] = cloneStaticEntity(actor)
+	m.addSectorPresenceLocked(actor.Entity.ID, actor.Position, sectorStatic)
 }
 
 func (m *MapIndex) staticRepairBlockedByPlayerPresenceLocked(entityID uint64) bool {
@@ -959,6 +1040,7 @@ func (m *MapIndex) RemoveStatic(entityID uint64) (StaticEntity, bool) {
 }
 
 func (m *MapIndex) removeStaticMapPresenceLocked(entityID uint64) {
+	m.removeSectorPresenceLocked(entityID, sectorStatic)
 	delete(m.effectiveStaticMapByEntityID, entityID)
 	for mapIndex, bucket := range m.staticByMapIndex {
 		if _, ok := bucket[entityID]; !ok {

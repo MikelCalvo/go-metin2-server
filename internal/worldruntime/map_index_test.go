@@ -1,11 +1,137 @@
 package worldruntime
 
 import (
+	"reflect"
+	"sort"
 	"testing"
 
 	"github.com/MikelCalvo/go-metin2-server/internal/inventory"
 	"github.com/MikelCalvo/go-metin2-server/internal/loginticket"
 )
+
+// Reverse membership is needed so repairing each entity does not scan every sector.
+func TestSectorReverseMembershipRepair(t *testing.T) {
+	index := NewMapIndex(NewBootstrapTopology(0))
+	if !reflect.ValueOf(index).Elem().FieldByName("sectorByEntityID").IsValid() {
+		t.Fatal("missing per-entity reverse sector membership")
+	}
+	player := newPlayerEntity(1, entityRegistryCharacter("Alpha", 0x02040101, 1, -1, -201))
+	if !index.Register(player) {
+		t.Fatal("register player")
+	}
+	old := SectorKeyForPosition(player.Position(), sectorOccupancySize)
+	stale := NewPosition(42, 900, 100)
+	staleKey := SectorKeyForPosition(stale, sectorOccupancySize)
+	// Model duplicate indexed entries and a coincident static membership.
+	index.addSectorPresenceLocked(player.Entity.ID, stale, sectorPlayer)
+	index.addSectorPresenceLocked(player.Entity.ID, stale, sectorStatic)
+	delete(index.byMapIndex, uint32(1))
+	index.PlayerCharacters(1)
+	if got := index.SectorEntityIDs(old); !reflect.DeepEqual(got, []uint64{1}) {
+		t.Fatalf("repair did not restore canonical sector: %v", got)
+	}
+	if flags := index.sectorByKey[staleKey][1]; flags != sectorStatic {
+		t.Fatalf("repair must prune only player ghost, got flags %d", flags)
+	}
+	if _, ok := index.Remove(1); !ok {
+		t.Fatal("remove player")
+	}
+	if len(index.SectorEntityIDs(old)) != 0 || index.sectorByKey[staleKey][1] != sectorStatic {
+		t.Fatal("removal left a player ghost or erased static membership")
+	}
+	index.removeSectorPresenceLocked(1, sectorStatic)
+	if len(index.sectorByKey) != 0 || len(index.sectorByEntityID) != 0 {
+		t.Fatalf("sector membership not pruned: forward=%v reverse=%v", index.sectorByKey, index.sectorByEntityID)
+	}
+}
+
+func TestSectorStaticRepairAndMissingBucket(t *testing.T) {
+	index := NewMapIndex(NewBootstrapTopology(0))
+	actor := StaticEntity{Entity: Entity{ID: 2, Kind: EntityKindStaticActor, Name: "Guard"}, Position: NewPosition(1, -1, -201), RaceNum: 20300}
+	if !index.RegisterStatic(actor) {
+		t.Fatal("register actor")
+	}
+	original := SectorKeyForPosition(actor.Position, sectorOccupancySize)
+	duplicate := NewPosition(42, 900, 100)
+	index.addSectorPresenceLocked(2, duplicate, sectorStatic)
+	delete(index.staticByMapIndex, uint32(1))
+	index.StaticActors(1)
+	if got := index.SectorEntityIDs(original); !reflect.DeepEqual(got, []uint64{2}) {
+		t.Fatalf("static repair lost canonical sector: %v", got)
+	}
+	if got := index.SectorEntityIDs(SectorKeyForPosition(duplicate, sectorOccupancySize)); len(got) != 0 {
+		t.Fatalf("static repair left duplicate: %v", got)
+	}
+	// The reverse entry is still cleared even when its forward bucket vanished.
+	delete(index.sectorByKey, original)
+	if _, ok := index.RemoveStatic(2); !ok {
+		t.Fatal("remove actor")
+	}
+	if len(index.sectorByEntityID) != 0 || len(index.sectorByKey) != 0 {
+		t.Fatalf("stale membership after removal: %v %v", index.sectorByEntityID, index.sectorByKey)
+	}
+}
+
+func TestSectorOccupancyLifecycle(t *testing.T) {
+	index := NewMapIndex(NewBootstrapTopology(0))
+	player := newPlayerEntity(1, entityRegistryCharacter("Alpha", 0x02040101, 0, -1, -201))
+	actor := StaticEntity{Entity: Entity{ID: 2, Kind: EntityKindStaticActor, Name: "Guard"}, Position: NewPosition(1, -1, -201), RaceNum: 20300}
+	check := func(want map[SectorKey][]uint64) {
+		t.Helper()
+		field := reflect.ValueOf(index).Elem().FieldByName("sectorByKey")
+		if !field.IsValid() {
+			t.Fatal("missing maintained sector occupancy index")
+		}
+		got := make(map[SectorKey][]uint64)
+		for _, key := range field.MapKeys() {
+			k := SectorKey{MapIndex: uint32(key.FieldByName("MapIndex").Uint()), SX: int32(key.FieldByName("SX").Int()), SY: int32(key.FieldByName("SY").Int())}
+			bucket := field.MapIndex(key)
+			for _, id := range bucket.MapKeys() {
+				got[k] = append(got[k], id.Uint())
+			}
+			sort.Slice(got[k], func(i, j int) bool { return got[k][i] < got[k][j] })
+		}
+		if !reflect.DeepEqual(got, want) {
+			t.Fatalf("sector occupancy got %v want %v", got, want)
+		}
+		for key, ids := range want {
+			copyIDs := index.SectorEntityIDs(key)
+			if !reflect.DeepEqual(copyIDs, ids) {
+				t.Fatalf("sector lookup %v got %v want %v", key, copyIDs, ids)
+			}
+			copyIDs[0] = 999
+			if !reflect.DeepEqual(index.SectorEntityIDs(key), ids) {
+				t.Fatal("lookup leaked internal state")
+			}
+		}
+	}
+	if !index.Register(player) || !index.RegisterStatic(actor) {
+		t.Fatal("registration failed")
+	}
+	check(map[SectorKey][]uint64{{MapIndex: 1, SX: -1, SY: -2}: {1, 2}})
+	player.Character.X = 0
+	if !index.Update(player) || !index.Update(player) {
+		t.Fatal("player edge update failed")
+	}
+	check(map[SectorKey][]uint64{{MapIndex: 1, SX: 0, SY: -2}: {1}, {MapIndex: 1, SX: -1, SY: -2}: {2}})
+	player.Character.MapIndex = 42
+	actor.Position = NewPosition(42, 0, -201)
+	if !index.Update(player) || !index.UpdateStatic(actor) {
+		t.Fatal("transfer failed")
+	}
+	check(map[SectorKey][]uint64{{MapIndex: 42, SX: 0, SY: -2}: {1, 2}})
+	if len(index.Snapshot()) != 1 {
+		t.Fatal("map occupancy changed")
+	}
+	if _, ok := index.Remove(1); !ok {
+		t.Fatal("player removal failed")
+	}
+	check(map[SectorKey][]uint64{{MapIndex: 42, SX: 0, SY: -2}: {2}})
+	if _, ok := index.RemoveStatic(2); !ok {
+		t.Fatal("actor removal failed")
+	}
+	check(map[SectorKey][]uint64{})
+}
 
 func TestMapIndexRegistersPlayersIntoEffectiveMapBuckets(t *testing.T) {
 	index := NewMapIndex(NewBootstrapTopology(0))
