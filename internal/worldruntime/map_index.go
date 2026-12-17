@@ -44,6 +44,7 @@ const sectorOccupancySize int32 = 200
 const (
 	sectorPlayer uint8 = 1 << iota
 	sectorStatic
+	sectorGround
 )
 
 func (m *MapIndex) addSectorPresenceLocked(id uint64, position Position, kind uint8) {
@@ -103,8 +104,10 @@ func (m *MapIndex) SectorEntityIDs(key SectorKey) []uint64 {
 	defer m.mu.Unlock()
 	key.MapIndex = m.topology.EffectiveMapIndex(loginticket.Character{MapIndex: key.MapIndex})
 	ids := make([]uint64, 0, len(m.sectorByKey[key]))
-	for id := range m.sectorByKey[key] {
-		ids = append(ids, id)
+	for id, kinds := range m.sectorByKey[key] {
+		if kinds&(sectorPlayer|sectorStatic) != 0 {
+			ids = append(ids, id)
+		}
 	}
 	sort.Slice(ids, func(i, j int) bool { return ids[i] < ids[j] })
 	return ids

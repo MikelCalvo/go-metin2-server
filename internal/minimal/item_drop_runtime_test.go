@@ -6225,6 +6225,10 @@ func TestGameRuntimeItemDropSaveFailureRollsBackLiveMutation(t *testing.T) {
 	if grounds := runtime.GroundItems(); len(grounds) != 0 {
 		t.Fatalf("expected save-failed item drop not to register a ground handle, got %#v", grounds)
 	}
+	key := worldruntime.SectorKeyForPosition(worldruntime.NewPosition(owner.MapIndex, owner.X, owner.Y), 200)
+	if vids := runtime.sharedWorld.entities.SectorGroundVIDs(key); len(vids) != 0 {
+		t.Fatalf("save-failed drop left indexed handles: %v", vids)
+	}
 
 	inventorySnapshot, ok := runtime.InventorySnapshot(owner.Name)
 	if !ok {
@@ -6281,6 +6285,10 @@ func TestGameRuntimeItemPickupSaveFailureRollsBackLiveMutationAndKeepsHandle(t *
 	}
 	if _, ok := runtime.GroundItem(ground.VID); !ok {
 		t.Fatal("expected save-failed pickup to leave the temporary ground handle pending")
+	}
+	key := worldruntime.SectorKeyForPosition(worldruntime.NewPosition(owner.MapIndex, owner.X, owner.Y), 200)
+	if vids := runtime.sharedWorld.entities.SectorGroundVIDs(key); !reflect.DeepEqual(vids, []uint32{ground.VID}) {
+		t.Fatalf("save-failed pickup lost or duplicated indexed handle: %v", vids)
 	}
 
 	inventorySnapshot, ok := runtime.InventorySnapshot(owner.Name)

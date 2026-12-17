@@ -66,6 +66,8 @@ The first sector helper is a deterministic coordinate utility. Negative coordina
 
 The map index also maintains a process-local index of live player and static-actor entity IDs by effective map and floor-divided coordinates. Its fixed bookkeeping sector size is 200 coordinate units, independent of visibility configuration; it is not a protocol or disk format. Map 0 uses the existing effective-map alias. Registration, movement, transfer, static relocation and removal update membership under the map-index lock, with one membership per entity and empty buckets removed. A lookup returns a sorted copy of IDs. Map occupancy and all visibility decisions and fanout remain unchanged; this index does not route channels or emit packets.
 
+Ground-item VIDs are tracked as a separate kind in the same process-local sector bookkeeping, using each live handle's effective map and coordinates. Registration and durable rematerialization add membership only after validation; pickup, despawn, owner removal and clearing remove it. Parking or rebinding an owner does not move a handle. Failed operations must not index nonexistent handles. The index is reconstructed from live handles, never persisted, and does not change visibility, fanout, packet order, ownership, timing or durability.
+
 The active runtime topology can be inspected through the loopback-only `GET /local/runtime-config` endpoint on `gamed`, which reports the local channel id and the selected visibility policy parameters.
 
 ### Local shard-discovery snapshot

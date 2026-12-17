@@ -4774,6 +4774,7 @@ func (r *sharedWorldRegistry) removeOwnedGroundItemsLocked(ownerID uint64, visib
 		}
 		removed = append(removed, ground)
 		delete(r.groundItemsByVID, vid)
+		r.entities.RemoveGroundSector(vid)
 	}
 	if len(removed) == 0 {
 		return false
@@ -4914,6 +4915,7 @@ func (r *sharedWorldRegistry) registerGroundItemAt(ownerID uint64, ownerLogin st
 		ground.Item.Attributes = item.CloneAttributes()
 	}
 	r.groundItemsByVID[vid] = ground
+	r.entities.SetGroundSector(vid, worldruntime.NewPosition(ground.MapIndex, ground.X, ground.Y))
 	frames := encodeGroundItemVisibleFrames(ground)
 	fanoutOriginID := ownerID
 	if location.VID != 0 {
@@ -5245,6 +5247,7 @@ func (r *sharedWorldRegistry) flushDueGroundItemDespawnsLocked() bool {
 			continue
 		}
 		delete(r.groundItemsByVID, vid)
+		r.entities.RemoveGroundSector(vid)
 		despawned = append(despawned, ground)
 	}
 	sortSharedGroundItemsByVID(despawned)
@@ -5406,6 +5409,7 @@ func (r *sharedWorldRegistry) RemoveGroundItem(collectorID uint64, collector log
 		return false
 	}
 	delete(r.groundItemsByVID, vid)
+	r.entities.RemoveGroundSector(vid)
 	frames := [][]byte{itemproto.EncodeGroundDel(itemproto.GroundDelPacket{VID: vid})}
 	for _, target := range r.scopesLocked().VisibleTargets(collectorID, collector) {
 		if characterAtBootstrapHPFloor(target.Character) {
@@ -5446,6 +5450,9 @@ func (r *sharedWorldRegistry) ClearPersistedGroundItems() {
 	}
 	r.mu.Lock()
 	defer r.mu.Unlock()
+	for vid := range r.groundItemsByVID {
+		r.entities.RemoveGroundSector(vid)
+	}
 	r.groundItemsByVID = make(map[uint32]sharedGroundItem)
 }
 
@@ -5499,6 +5506,7 @@ func (r *sharedWorldRegistry) restorePersistedGroundItemLocked(record worldrunti
 		ground.OwnershipExpiresAt = record.OwnershipExpiresAt.UTC()
 	}
 	r.groundItemsByVID[record.VID] = ground
+	r.entities.SetGroundSector(record.VID, worldruntime.NewPosition(ground.MapIndex, ground.X, ground.Y))
 	return nil
 }
 
