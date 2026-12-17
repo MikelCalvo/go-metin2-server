@@ -4254,7 +4254,7 @@ func TestGameSessionFlowItemUseRejectsUnsupportedWornCellsWithoutMutation(t *tes
 	flow, _ := enterGameWithLoginTicket(t, runtime.SessionFactory(), "item-use-other-worn", 0x505050a9)
 	defer closeSessionFlow(t, flow)
 
-	for _, cell := range []uint16{100, 101, 109} {
+	for _, cell := range []uint16{101, 109} {
 		out, err := flow.HandleClientFrame(decodeSingleFrame(t, itemproto.EncodeClientUse(itemproto.ClientUsePacket{Position: itemproto.InventoryPosition(cell)})))
 		if err != nil {
 			t.Fatalf("unexpected worn cell %d ITEM_USE packet error: %v", cell, err)

@@ -17,7 +17,7 @@ func TestWornBatchFloorAndLocked(t *testing.T) {
 		cell uint16
 		slot inventory.EquipmentSlot
 	}{
-		{"body", 90, inventory.EquipmentSlotBody}, {"head", 91, inventory.EquipmentSlotHead}, {"shoes", 92, inventory.EquipmentSlotShoes}, {"wrist", 93, inventory.EquipmentSlotWrist}, {"neck", 95, inventory.EquipmentSlotNeck}, {"ear", 96, inventory.EquipmentSlotEar}, {"arrow", 99, inventory.EquipmentSlotArrow}, {"hair", 110, inventory.EquipmentSlotHair},
+		{"shield", 100, inventory.EquipmentSlotShield}, {"body", 90, inventory.EquipmentSlotBody}, {"head", 91, inventory.EquipmentSlotHead}, {"shoes", 92, inventory.EquipmentSlotShoes}, {"wrist", 93, inventory.EquipmentSlotWrist}, {"neck", 95, inventory.EquipmentSlotNeck}, {"ear", 96, inventory.EquipmentSlotEar}, {"arrow", 99, inventory.EquipmentSlotArrow}, {"hair", 110, inventory.EquipmentSlotHair},
 	} {
 		for _, floor := range []bool{false, true} {
 			name := "locked"

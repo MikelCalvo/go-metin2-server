@@ -148,7 +148,6 @@ func TestRuntimeUseItemRejectsOtherWornCellsWithoutMutation(t *testing.T) {
 	before := runtime.LiveCharacter()
 
 	for _, slot := range []inventory.SlotIndex{
-		inventory.CarriedInventorySlotCount + 10,
 		inventory.CarriedInventorySlotCount + 11,
 		inventory.CarriedInventorySlotCount + 19,
 	} {

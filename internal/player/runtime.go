@@ -1322,6 +1322,8 @@ func ownedWornItemUseEquipSlot(slot inventory.SlotIndex) (inventory.EquipmentSlo
 		return inventory.EquipmentSlotEar, true
 	case inventory.CarriedInventorySlotCount + 9:
 		return inventory.EquipmentSlotArrow, true
+	case inventory.CarriedInventorySlotCount + 10:
+		return inventory.EquipmentSlotShield, true
 	case inventory.CarriedInventorySlotCount + 20:
 		return inventory.EquipmentSlotHair, true
 	case WeaponItemUseWireCell:
