@@ -545,9 +545,10 @@ func TestGameRuntimeReturnSpawnGroupHomeAtHomeClearsTargetsEvenWhenSnapshotPersi
 	}
 
 	ownerQueued := flushServerFrames(t, ownerFlow)
-	if len(ownerQueued) != 1 {
-		t.Fatalf("expected at-home no-persist return-home to queue one selected-target clear to owner, got %d frames", len(ownerQueued))
+	if len(ownerQueued) != 2 {
+		t.Fatalf("expected at-home no-persist return-home to queue selected-target clear and marker delete to owner, got %d frames", len(ownerQueued))
 	}
+	assertSelfOnlyTargetDelete(t, ownerQueued[1:], int32(targetVID))
 	clear, err := combatproto.DecodeServerTarget(decodeSingleFrame(t, ownerQueued[0]))
 	if err != nil {
 		t.Fatalf("decode owner clear-target after at-home no-persist return-home: %v", err)
@@ -636,9 +637,10 @@ func TestGameRuntimeReturnSpawnGroupHomeAtHomeClearsCombatTargetAndReleasesEngag
 		t.Fatalf("expected at-home return-home result to stay at authored home, got %+v", returned)
 	}
 	ownerQueued := flushServerFrames(t, ownerFlow)
-	if len(ownerQueued) != 1 {
-		t.Fatalf("expected at-home return-home to queue one selected-target clear to owner, got %d frames", len(ownerQueued))
+	if len(ownerQueued) != 2 {
+		t.Fatalf("expected at-home return-home to queue selected-target clear and marker delete to owner, got %d frames", len(ownerQueued))
 	}
+	assertSelfOnlyTargetDelete(t, ownerQueued[1:], int32(targetVID))
 	clear, err := combatproto.DecodeServerTarget(decodeSingleFrame(t, ownerQueued[0]))
 	if err != nil {
 		t.Fatalf("decode owner clear-target after at-home return-home: %v", err)
@@ -718,9 +720,11 @@ func TestGameRuntimeReturnSpawnGroupHomeAtHomeResetsRetaliationCadenceBeforeFres
 	if returned, ok := runtime.ReturnSpawnGroupHome(group.EntityID); !ok || returned.Status != worldruntime.SpawnLeashStatusAtHome {
 		t.Fatalf("expected at-home return-home cadence reset to succeed, ok=%v snapshot=%+v", ok, returned)
 	}
-	if queued := flushServerFrames(t, flow); len(queued) != 1 {
-		t.Fatalf("expected return-home cadence reset to queue one target clear, got %d frames", len(queued))
+	returnFrames := flushServerFrames(t, flow)
+	if len(returnFrames) != 2 {
+		t.Fatalf("expected return-home cadence reset to queue target clear and marker delete, got %d frames", len(returnFrames))
 	}
+	assertSelfOnlyTargetDelete(t, returnFrames[1:], int32(targetVID))
 
 	currentTime = currentTime.Add(bootstrapNormalAttackCadenceWindow)
 	reselectOut, err := flow.HandleClientFrame(decodeSingleFrame(t, combatproto.EncodeClientTarget(combatproto.ClientTargetPacket{TargetVID: targetVID})))
@@ -960,9 +964,10 @@ func TestGameRuntimeReturnSpawnGroupHomeMovesWithinRadiusMobBackToAuthoredHome(t
 		t.Fatalf("expected persisted within-radius spawn group to return to authored home, got %+v", persisted.StaticActors)
 	}
 	queued := flushServerFrames(t, flow)
-	if len(queued) != 3 {
-		t.Fatalf("expected retained viewer to receive MOVE, CHANGE_SPEED and target clear on within-radius return-home, got %d frames", len(queued))
+	if len(queued) != 4 {
+		t.Fatalf("expected retained viewer to receive MOVE, CHANGE_SPEED, target clear and marker delete on within-radius return-home, got %d frames", len(queued))
 	}
+	assertSelfOnlyTargetDelete(t, queued[3:], int32(group.EntityID))
 	moveAck, err := movep.DecodeMoveAck(decodeSingleFrame(t, queued[0]))
 	if err != nil {
 		t.Fatalf("expected retained within-radius return-home viewer to receive MOVE replication instead of delete/readd, first frame decode err=%v", err)

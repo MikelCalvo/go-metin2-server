@@ -1,6 +1,6 @@
 # Combat Target-Marker Bootstrap
 
-This note freezes the owned server target-marker packet shapes for `go-metin2-server` and the narrow runtime emission policy: self-only `TARGET_CREATE_NEW` after accepted non-zero client `TARGET`, self-only `TARGET_UPDATE` on an already-selected actor's same-map chase step, and self-only `TARGET_DELETE` on explicit clear, movement/sync loss, operator invalidation or first-hit engagement invalidation as specified below.
+This note freezes the owned server target-marker packet shapes for `go-metin2-server` and the narrow runtime emission policy: self-only `TARGET_CREATE_NEW` after accepted non-zero client `TARGET`, self-only `TARGET_UPDATE` on an already-selected actor's same-map chase step, and self-only `TARGET_DELETE` on explicit clear, movement/sync loss, operator invalidation, first-hit engagement invalidation or same-map exact return-home invalidation as specified below.
 
 It sits next to:
 - `combat-training-dummy-bootstrap.md`
@@ -59,7 +59,7 @@ Payload layout:
 - header: `0x0A12`
 - payload length: `4`
 - total frame length: `8`
-- status: documented and codec-owned in `internal/proto/combat`; emitted for successfully queued selected markers on explicit owner clear, movement/sync range or visibility loss, operator invalidation, and first-hit engagement invalidation
+- status: documented and codec-owned in `internal/proto/combat`; emitted for successfully queued selected markers on explicit owner clear, movement/sync range or visibility loss, operator invalidation, first-hit engagement invalidation, and successful same-map exact return-home invalidation
 
 Payload layout:
 1. `int32 id` (little-endian)
@@ -80,6 +80,10 @@ When an already-owned operator/runtime removal or in-place actor update clears t
 ## First-hit engagement invalidation contract
 
 When an accepted spawn-backed first-hit engagement clears another session's preselected target, retain its existing `TARGET(0, 0)` clear and queue exactly one self-only `TARGET_DELETE` immediately afterwards only for a successfully created marker on that same target and a live, connected session. A pending create stays ahead of the clear and delete. Failed encoding, dead or disconnected sessions, unaffected selectors and repeated invalidation cannot produce a delete. The attacker and other peers receive no marker frame; damage, aggro and rewards remain unchanged. Other implicit clears remain outside this contract.
+
+## Same-map exact return-home invalidation contract
+
+A successful exact return-home on the same map, including the existing at-home lifecycle reset, queues one self-only `TARGET_DELETE` immediately after its existing selected-target clear for each selection whose marker create was successfully queued. An undrained create remains earlier in that session's queue; retained-viewer `MOVE` and speed frames keep their existing order before the clear. Markerless selections, nonselectors, repeated returns without reselection and failed returns produce no marker delete. Engagement release, target clearing, home scheduling, cross-map return and return-step behavior remain unchanged; no marker update is introduced.
 
 ## Current runtime rule
 
@@ -103,7 +107,7 @@ The companion is presentation only, not a second combat simulation:
 
 - it does not replace `TARGET(0x0A10)` as the selected-target HP carrier
 - it does not mutate selected-target HP, cadence, retaliation, death, respawn, restart, inventory, points, or persistence
-- it does not invent PvP/duel, stun, quest/minimap lifecycle, or other implicit-clear marker deletes
+- it does not invent PvP/duel, stun, quest/minimap lifecycle, or implicit-clear marker deletes beyond the contracts frozen here
 - the chase companion only relocates the marker already created for that selected actor; it does not invent a second chase scheduler, pathfinding, pack AI, or cross-map `MOVE` / `GC WARP`
 
 Unsupported or rejected non-zero `TARGET` requests stay fail-closed with no HP ack and no marker companion.
@@ -116,7 +120,7 @@ Current accepted combat behavior stays on the already-owned surfaces:
 - zero-HP edges continue to use `DEAD(vid)` plus `TARGET(0, 0)`,
 - projectile, PvP, duel, stun, quest, and minimap marker lifecycle remain on their own slices.
 
-This slice adds accepted non-zero `TARGET` → self-only `TARGET_CREATE_NEW`, already-selected same-map chase step → self-only `TARGET_UPDATE`, and accepted explicit clear, movement/sync range or visibility loss, operator invalidation, or first-hit engagement invalidation → self-only `TARGET_DELETE` for the successfully created selected marker. Other clear causes, quest/minimap lifecycle and peer fanout remain deferred.
+This slice adds accepted non-zero `TARGET` → self-only `TARGET_CREATE_NEW`, already-selected same-map chase step → self-only `TARGET_UPDATE`, and accepted explicit clear, movement/sync range or visibility loss, operator invalidation, first-hit engagement invalidation, or same-map exact return-home invalidation → self-only `TARGET_DELETE` for the successfully created selected marker. Other clear causes, quest/minimap lifecycle and peer fanout remain deferred.
 
 ## Non-goals
 
@@ -140,4 +144,4 @@ After this slice:
 - one successful same-map chase step for that still-selected living owner queues exactly one self-only `GC TARGET_UPDATE(id = int32(target_vid), x, y)` at the stepped coordinates without replacing the HP carrier,
 - accepted explicit owner `TARGET(0)` after a successfully queued selected non-zero marker queues exactly one self-only `TARGET_DELETE` for that marker id, without an HP echo; unencodable actor names still get HP acks but do not produce a marker or a delete, and repeated or rejected clears do not queue a delete,
 - owner movement/sync loss of a previously valid selected marker queues one self-only delete after `TARGET(0, 0)`; stale selections and failed marker creates do not,
-- rejected selection, ordinary hits without an affected selector, homeward/return-step movement, other implicit clears, and unaffected peer sockets still omit marker deletes.
+- rejected selection, ordinary hits without an affected selector, homeward/return-step movement, other implicit clears apart from the same-map exact return-home contract above, and unaffected peer sockets still omit marker deletes.

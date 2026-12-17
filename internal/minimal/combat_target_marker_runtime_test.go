@@ -17,6 +17,88 @@ import (
 	"github.com/MikelCalvo/go-metin2-server/internal/worldruntime"
 )
 
+func TestReturnHomeMarkerDeletePendingMarkerlessAndRepeated(t *testing.T) {
+	for _, tc := range []struct {
+		name      string
+		actorName string
+		marker    bool
+	}{
+		{"pending", "ReturnMarkerMob", true},
+		{"markerless", "ActorNameExactlyThirtyThreeBytes!", false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			store := loginticket.NewFileStore(t.TempDir())
+			owner := peerVisibilityCharacter("ReturnMarkerOwner", 0x01030201, 0x02040201, 1700, 2800, 0, 101, 201)
+			peer := peerVisibilityCharacter("ReturnMarkerPeer", 0x01030202, 0x02040202, 1720, 2800, 0, 102, 202)
+			owner.MapIndex, peer.MapIndex = 42, 42
+			issuePeerTicket(t, store, "return-marker-owner", 0xA1010101, owner)
+			issuePeerTicket(t, store, "return-marker-peer", 0xA2020202, peer)
+			runtime, err := newGameRuntimeWithAccountStoreAndContentStores(config.Service{LegacyAddr: ":13000", PublicAddr: "127.0.0.1"}, store, nil, staticstore.NewFileStore(t.TempDir()+"/actors.json"), interactionstore.NewFileStore(t.TempDir()+"/interactions.json"))
+			if err != nil {
+				t.Fatal(err)
+			}
+			_, err = runtime.ImportContentBundle(contentbundle.Bundle{SpawnGroups: []contentbundle.SpawnGroup{{Ref: "practice.return_marker", Name: tc.actorName, MapIndex: 42, X: 1700, Y: 2800, RaceNum: 20350, CombatProfile: string(worldruntime.StaticActorCombatProfilePracticeMob)}}})
+			if err != nil {
+				t.Fatal(err)
+			}
+			group, ok := runtime.SpawnGroupByRef("practice.return_marker")
+			if !ok {
+				t.Fatal("missing actor")
+			}
+			ownerFlow, _ := enterGameWithLoginTicket(t, runtime.SessionFactory(), "return-marker-owner", 0xA1010101)
+			defer closeSessionFlow(t, ownerFlow)
+			peerFlow, _ := enterGameWithLoginTicket(t, runtime.SessionFactory(), "return-marker-peer", 0xA2020202)
+			defer closeSessionFlow(t, peerFlow)
+			flushServerFrames(t, ownerFlow)
+			flushServerFrames(t, peerFlow)
+			vid := uint32(group.EntityID)
+			selected, err := ownerFlow.HandleClientFrame(decodeSingleFrame(t, combatproto.EncodeClientTarget(combatproto.ClientTargetPacket{TargetVID: vid})))
+			if err != nil || len(selected) != 1 {
+				t.Fatalf("selection: %d %v", len(selected), err)
+			}
+			if _, ok := runtime.ReturnSpawnGroupHome(group.EntityID); !ok {
+				t.Fatal("return failed")
+			}
+			frames := flushServerFrames(t, ownerFlow)
+			index := 0
+			if tc.marker {
+				if len(frames) != 3 {
+					t.Fatalf("expected pending create, clear, delete: %d", len(frames))
+				}
+				created, err := combatproto.DecodeServerTargetCreateNew(decodeSingleFrame(t, frames[0]))
+				if err != nil || created.ID != int32(vid) {
+					t.Fatalf("create: %+v %v", created, err)
+				}
+				index++
+			} else if len(frames) != 1 {
+				t.Fatalf("markerless clear: %d", len(frames))
+			}
+			clear, err := combatproto.DecodeServerTarget(decodeSingleFrame(t, frames[index]))
+			if err != nil || clear.TargetVID != 0 || clear.HPPercent != 0 {
+				t.Fatalf("clear: %+v %v", clear, err)
+			}
+			if tc.marker {
+				assertSelfOnlyTargetDelete(t, frames[index+1:], int32(vid))
+			}
+			if frames := flushServerFrames(t, peerFlow); len(frames) != 0 {
+				t.Fatalf("nonselector got %d frames", len(frames))
+			}
+			if _, ok := runtime.ReturnSpawnGroupHome(group.EntityID); !ok {
+				t.Fatal("repeat return failed")
+			}
+			if frames := flushServerFrames(t, ownerFlow); len(frames) != 0 {
+				t.Fatalf("repeat return got %d frames", len(frames))
+			}
+			if _, ok := runtime.ReturnSpawnGroupHome(0); ok {
+				t.Fatal("invalid return succeeded")
+			}
+			if frames := flushServerFrames(t, ownerFlow); len(frames) != 0 {
+				t.Fatalf("failed return got %d frames", len(frames))
+			}
+		})
+	}
+}
+
 func TestGameSessionFlowAcceptedNonZeroTargetQueuesSelfOnlyTargetCreateNew(t *testing.T) {
 	store := loginticket.NewFileStore(t.TempDir())
 	owner := peerVisibilityCharacter("MarkerOwner", 0x010301A1, 0x020401A1, 1100, 2100, 0, 101, 201)

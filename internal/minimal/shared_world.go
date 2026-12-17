@@ -6674,7 +6674,7 @@ func (r *sharedWorldRegistry) ReturnSpawnGroupHome(entityID uint64) (SpawnGroupL
 			r.markProximityAggroSuppressLocked(actor.Entity.ID, engagedBy)
 		}
 		if targetVID, ok := worldruntime.StaticActorVisibilityVID(actor); ok {
-			r.clearSelectedCombatTargetsLocked(targetVID, 0)
+			r.clearSelectedCombatTargetsWithMarkerLocked(targetVID, 0, true)
 		}
 		return SpawnGroupLeashSnapshot{
 			Actor:              r.markStaticActorSnapshotStateLocked(staticActorSnapshot(r.topology, actor)),
@@ -6749,7 +6749,7 @@ func (r *sharedWorldRegistry) ReturnSpawnGroupHome(entityID uint64) (SpawnGroupL
 		r.markProximityAggroSuppressLocked(updated.Entity.ID, engagedBy)
 	}
 	if targetVID, ok := worldruntime.StaticActorVisibilityVID(actor); ok {
-		r.clearSelectedCombatTargetsLocked(targetVID, 0)
+		r.clearSelectedCombatTargetsWithMarkerLocked(targetVID, 0, sameMapReturn)
 	}
 	return r.spawnGroupLeashLocked(updated, worldruntime.EffectiveStaticActorSpawnLeashRadiusForActor(updated))
 }
