@@ -6986,9 +6986,16 @@ func newGameRuntimeWithOptionalGroundSQL(cfg config.Service, store loginticket.S
 			if emitUseEcho && !player.IsOwnedWornItemUseCell(slot) && useResult.SpecialEffectType != 0 {
 				peerEffect = frames[len(frames)-2]
 			}
+			var peerAppearance [][]byte
+			if emitUseEcho && slot == player.WeaponItemUseWireCell && useResult.ItemRemoved {
+				peerAppearance = projectedAppearanceStablePeerFrames(selectedPlayer.LiveCharacter(), inventory.EquipmentSlotWeapon, runtime.itemTemplates)
+			}
 			frames, ok = commitSelectedPointBearingItemMutationFrames(selectedPlayer, previousSelected, frames, nil)
 			if !ok {
 				return gameflow.ItemUseResult{Accepted: false}
+			}
+			if len(peerAppearance) != 0 {
+				sharedWorld.EnqueueLiveOriginToVisibleSessions(sharedWorldID, selectedPlayer.LiveCharacter(), peerAppearance)
 			}
 			if len(peerEffect) != 0 {
 				sharedWorld.EnqueueLiveOriginToVisibleSessions(sharedWorldID, selectedPlayer.LiveCharacter(), [][]byte{peerEffect})
