@@ -605,7 +605,9 @@ type MapOccupancyChange = worldruntime.MapOccupancyChange
 type RelocationPreview = worldruntime.RelocationPreview
 
 type gameRuntime struct {
-	sessionFactory          service.SessionFactory
+	sessionFactory service.SessionFactory
+	// testAfterItemUseCommit permits deterministic visibility-transition tests.
+	testAfterItemUseCommit  func()
 	sharedWorld             *sharedWorldRegistry
 	config                  config.Service
 	staticStore             staticstore.Store
@@ -6986,9 +6988,16 @@ func newGameRuntimeWithOptionalGroundSQL(cfg config.Service, store loginticket.S
 			if emitUseEcho && !player.IsOwnedWornItemUseCell(slot) && useResult.SpecialEffectType != 0 {
 				peerEffect = frames[len(frames)-2]
 			}
-			frames, ok = commitSelectedPointBearingItemMutationFrames(selectedPlayer, previousSelected, frames, nil)
+			var peerAppearance [][]byte
+			if emitUseEcho && slot == player.WeaponItemUseWireCell && useResult.ItemRemoved {
+				peerAppearance = projectedAppearanceStablePeerFrames(selectedPlayer.LiveCharacter(), inventory.EquipmentSlotWeapon, runtime.itemTemplates)
+			}
+			frames, ok = commitSelectedPointBearingItemMutationFrames(selectedPlayer, previousSelected, frames, peerAppearance)
 			if !ok {
 				return gameflow.ItemUseResult{Accepted: false}
+			}
+			if len(peerAppearance) != 0 && runtime.testAfterItemUseCommit != nil {
+				runtime.testAfterItemUseCommit()
 			}
 			if len(peerEffect) != 0 {
 				sharedWorld.EnqueueLiveOriginToVisibleSessions(sharedWorldID, selectedPlayer.LiveCharacter(), [][]byte{peerEffect})

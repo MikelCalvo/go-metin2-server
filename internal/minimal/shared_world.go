@@ -5580,6 +5580,12 @@ func (r *sharedWorldRegistry) UpdateCharacterWithVisibilityTransition(id uint64,
 	r.mu.Lock()
 	defer r.mu.Unlock()
 
+	if _, ok := r.sessionEntryLocked(id); !ok {
+		return
+	}
+	if _, ok := r.playerCharacter(id); !ok {
+		return
+	}
 	scopes := r.scopesLocked()
 	visibilityDiff := scopes.RelocateVisibilityDiff(previous, current)
 	staticActorVisibilityDiff := scopes.RelocateStaticActorVisibilityDiff(previous, current)

@@ -19,11 +19,10 @@ This first contract applies only to:
 - one first worn-cell companion on unique1 (`cell = 97`)
 - one second worn-cell companion on unique2 (`cell = 98`)
 - one third worn-cell companion on weapon (`cell = 94`)
-- self-only point/state change
-- self-only item refresh
-- self-only feedback/effect delivery
+- self-only point/state change and item refresh
+- existing direct-use peer effect and the narrow weapon-removal appearance update below
 
-It does **not** yet apply to peers, world drops, merchants, quest-scripted items, or remaining worn cells such as head.
+It does **not** extend to world drops, merchants, quest-scripted items, or remaining worn cells such as head.
 
 ## First owned ingress seam
 
@@ -153,7 +152,7 @@ The item refresh for the consumed slot must use the existing owned item family:
 - if the consumed stack reaches zero, emit `ITEM_DEL(slot)`
 - unique1 uses the same refresh family against the legacy combined equipment cell `97`; a unique1 remainder stays equipped on unique1, and a unique1 last stack emits `ITEM_DEL` for that worn cell without carried-slot quickslot cleanup
 - unique2 uses the same refresh family against the legacy combined equipment cell `98`; a unique2 remainder stays equipped on unique2, unique1 occupancy is left unchanged, and a unique2 last stack emits `ITEM_DEL` for that worn cell without carried-slot quickslot cleanup
-- weapon uses the same refresh family at cell `94`; a remainder stays on weapon and a last stack emits `ITEM_DEL` without carried-slot quickslot cleanup or peer appearance fanout
+- weapon uses the same refresh family at cell `94`; a remainder stays on weapon and a last stack emits `ITEM_DEL` without carried-slot quickslot cleanup. For direct packet ingress only, after successful persistence a last-stack removal queues exactly one existing projected `CHARACTER_UPDATE` to currently visible live eligible peers; partial stacks, rejected uses, stale sessions and failed saves do not fan out. Registry appearance and recipient selection are one visibility transition: a peer entering before it receives the update, while a peer entering after it receives the new bootstrap without a redundant update. Late entry and reconnect use the resulting persisted appearance. No additional packet or new use eligibility is introduced.
 
 The minimal session/runtime packet path now freezes partial-stack `ITEM_USE` with template-authored output: `ITEM_USE` echo, `PLAYER_POINT_CHANGE`, `ITEM_UPDATE` for the already-known carried cell's decremented count, then the template-authored `CHAT_TYPE_INFO` placeholder. The slash harness keeps the same sequence without the packet-only echo. That count-only `ITEM_UPDATE` projects presence-aware instance sockets/attributes via ordinary `EffectiveSockets` / `EffectiveAttributes` (instance presence including explicit zero wins over template; omitted instance keeps template fallback) while only the stack count changes, and the remainder keeps an independent presence clone so later writes cannot alias the pre-use live inventory pointer (`docs/plans/2026-09-05-item-use-partial-remainder-preserve-instance-sockets-attributes.md`). The persisted account snapshot keeps the item instance in the same carried slot with the decremented count and independent presence-aware fields (including explicit zero; omit→omit), persists the updated point value, and leaves both item and non-item quickslots for that still-occupied cell unchanged. The same burst applies when the template-authored `point_delta` is negative: `PLAYER_POINT_CHANGE.amount` carries the negative delta and `value` carries the decreased signed point value. When `use_effect.consume_count` is greater than one, the same count-refresh rule applies after subtracting that authored count exactly.
 
