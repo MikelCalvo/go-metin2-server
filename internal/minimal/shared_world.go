@@ -7154,6 +7154,28 @@ func (r *sharedWorldRegistry) EnqueueToVisibleSessions(originID uint64, origin l
 	r.mu.Lock()
 	defer r.mu.Unlock()
 
+	r.enqueueToVisibleSessionsLocked(originID, origin, frames)
+}
+
+// Enqueue only while the original session still owns a live player entry.
+// Session removal and recipient selection share this lock, closing the gap
+// between an earlier ownership check and the effect fanout.
+func (r *sharedWorldRegistry) EnqueueLiveOriginToVisibleSessions(originID uint64, origin loginticket.Character, frames [][]byte) {
+	if r == nil || originID == 0 || len(frames) == 0 {
+		return
+	}
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	if _, ok := r.sessionEntryLocked(originID); !ok {
+		return
+	}
+	if _, ok := r.playerCharacter(originID); !ok {
+		return
+	}
+	r.enqueueToVisibleSessionsLocked(originID, origin, frames)
+}
+
+func (r *sharedWorldRegistry) enqueueToVisibleSessionsLocked(originID uint64, origin loginticket.Character, frames [][]byte) {
 	for _, target := range r.scopesLocked().VisibleTargets(originID, origin) {
 		if characterAtBootstrapHPFloor(target.Character) {
 			continue

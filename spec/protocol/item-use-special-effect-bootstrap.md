@@ -6,12 +6,12 @@ This note freezes the first visual-effect companion for the existing template-ba
 
 The slice is intentionally narrow:
 
-- accepted direct carried consumable use may emit one self-only server `SPECIAL_EFFECT` packet when the consumed item template authors `use_effect.special_effect_type`
+- accepted direct carried consumable use emits the existing self `SPECIAL_EFFECT` when the template authors a non-zero type; authoritative packet-originated use also queues the same packet to currently visible living peers after successful persistence
 - the effect is driven only by file-backed item-template metadata, not by a runtime `vnum` switch
 - the effect targets the selected character's current `VID`
 - the existing point, stack, quickslot, persistence, stale-session, and rejection rules from `item-use-bootstrap.md` remain unchanged
 
-This does not add timed buffs, cooldowns, peer-visible area effects, equipment-use effects, quest/applicable item behavior, or a general multi-effect scripting system.
+This does not add timed buffs, cooldowns, radius/area effects, peer-visible worn-cell or slash-harness effects, quest/applicable item behavior, or a general multi-effect scripting system.
 
 ## Packet contract
 
@@ -38,7 +38,7 @@ The current cap is conservative. It keeps the first authored visual-effect field
 
 ## Success burst
 
-When packet-originated `ITEM_USE` consumes a carried item whose template authors non-zero `use_effect.special_effect_type`, the self-only burst is:
+When packet-originated `ITEM_USE` consumes a carried item whose template authors non-zero `use_effect.special_effect_type`, the self burst is:
 
 1. `ITEM_USE` echo (`0x0512`)
 2. `PLAYER_POINT_CHANGE`
@@ -47,13 +47,15 @@ When packet-originated `ITEM_USE` consumes a carried item whose template authors
 5. `SPECIAL_EFFECT(type = template.use_effect.special_effect_type, vid = selected character VID)`
 6. `CHAT_TYPE_INFO` placeholder text
 
+After successful authoritative persistence, the same encoded effect is queued once to each currently visible, connected living peer using the existing visibility rules; the owner is not a peer recipient. No peer frame is queued for omitted effects, rejected uses, failed persistence, reclaimed sessions, slash use, or worn-cell use. Map/visibility boundaries are unchanged.
+
 The slash `/use_item <slot>` harness keeps the same sequence without the packet-only `ITEM_USE` echo.
 If the template omits `special_effect_type` or sets it to `0`, the burst remains the older sequence documented in `item-use-bootstrap.md`.
 
 ## Failure and persistence boundaries
 
 The visual effect is emitted only after the existing item-use mutation has succeeded and frame construction has reached the response-burst stage.
-All existing item-use fail-closed cases still emit no special-effect packet unless the failure path is an authored rejection chat for guarded direct use.
+All existing item-use fail-closed cases emit no special-effect packet; an authored rejection may emit only its rejection chat.
 
 The special-effect packet itself is not persisted. Persistence remains limited to the mutated selected-character points, inventory, and quickslots already owned by the item-use path.
 
@@ -63,4 +65,4 @@ Current coverage:
 
 - `internal/proto/effect` freezes the `SPECIAL_EFFECT` wire layout and decode guards
 - `internal/itemstore` round-trips `use_effect.special_effect_type` deterministically and rejects out-of-range values
-- `internal/minimal` proves packet-originated `ITEM_USE` emits the template-authored self-only `SPECIAL_EFFECT` after the point/item refresh and before the placeholder info chat; the dedicated NPC-service CubeMaster proof now also packet-uses cube-granted `27001` after `/close_cube` with authored HP-up-red type `1` (`docs/plans/2026-09-08-npc-service-authored-cube-grant-use.md`)
+- `internal/minimal` covers the self burst and peer fanout, visibility/map boundaries, dead or disconnected recipients, omitted effects, rejected uses, failed persistence, and reclaimed sessions; the dedicated NPC-service CubeMaster proof also packet-uses cube-granted `27001` after `/close_cube` with authored HP-up-red type `1` (`docs/plans/2026-09-08-npc-service-authored-cube-grant-use.md`)
