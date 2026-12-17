@@ -125,6 +125,112 @@ func TestGameSessionFlowAcceptedNonZeroTargetQueuesSelfOnlyTargetCreateNew(t *te
 	assertDamageInfoFrame(t, peerHitQueued[0], targetVID, int32(worldruntime.TrainingDummyBootstrapDamagePerNormalAttack), "peer hit after marker presentation")
 }
 
+func TestEngagementInvalidationDeletesCreatedMarker(t *testing.T) {
+	for _, tc := range []struct {
+		name, actorName, state string
+		pending                bool
+	}{
+		{"created", "EngagementMob", "live", false},
+		{"pending-create", "EngagementMob", "live", true},
+		{"failed-encoding", "123456789012345678901234567890123", "live", false},
+		{"dead", "EngagementMob", "dead", false},
+		{"disconnected", "EngagementMob", "disconnected", false},
+		{"unaffected", "EngagementMob", "unaffected", false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			registry := newSharedWorldRegistryWithTopology(worldruntime.NewBootstrapTopology(1).WithRadiusVisibilityPolicy(400, 200))
+			owner := peerVisibilityCharacter("Owner", 0x01030101, 0x02040101, 1100, 2100, 0, 101, 201)
+			peer := peerVisibilityCharacter("Peer", 0x01030102, 0x02040102, 1300, 2300, 0, 102, 202)
+			ownerPending, peerPending := newPendingServerFrames(), newPendingServerFrames()
+			ownerID, _ := registry.Join(owner, ownerPending, nil)
+			peerID, _ := registry.Join(peer, peerPending, nil)
+			actor, ok := registry.registerStaticActor(0, tc.actorName, bootstrapMapIndex, 1200, 2200, 20350, "", "", worldruntime.StaticActorCombatKindTrainingDummy, "practice.engagement_marker", worldruntime.StaticActorDeathReward{})
+			if !ok {
+				t.Fatal("register actor")
+			}
+			vid := uint32(actor.EntityID)
+			peerVID := vid
+			if tc.state == "unaffected" {
+				other, ok := registry.registerStaticActor(0, "Other", bootstrapMapIndex, 1210, 2200, 20350, "", "", worldruntime.StaticActorCombatKindTrainingDummy, "practice.other_marker", worldruntime.StaticActorDeathReward{})
+				if !ok {
+					t.Fatal("register other actor")
+				}
+				peerVID = uint32(other.EntityID)
+			}
+			ownerPending.flush()
+			peerPending.flush()
+			ownerTarget, ownerCreated := registry.selectCombatTarget(ownerID, vid, ownerPending)
+			peerTarget, peerCreated := registry.selectCombatTarget(peerID, peerVID, peerPending)
+			if !ownerTarget.Accepted || !peerTarget.Accepted {
+				t.Fatalf("selection failed: %+v %+v", ownerTarget, peerTarget)
+			}
+			wantCreated := len(tc.actorName) <= 32
+			if ownerCreated != wantCreated || peerCreated != (wantCreated || tc.state == "unaffected") {
+				t.Fatalf("create results: owner=%v peer=%v", ownerCreated, peerCreated)
+			}
+			ownerPending.flush()
+			if !tc.pending {
+				peerPending.flush()
+			}
+			switch tc.state {
+			case "dead":
+				peer.Points[bootstrapPlayerPointValueIndex] = 0
+				registry.UpdateCharacter(peerID, peer)
+			case "disconnected":
+				registry.Leave(peerID)
+				ownerPending.flush()
+				peerPending.flush()
+			}
+			hit := registry.AttemptSelectedStaticActorAttack(ownerID, vid, ownerTarget.SnapshotVersion, vid)
+			if !hit.Accepted || hit.Died || hit.HPPercent != 90 || hit.Damage != worldruntime.TrainingDummyBootstrapDamagePerNormalAttack {
+				t.Fatalf("unexpected first hit: %+v", hit)
+			}
+			if got := ownerPending.flush(); len(got) != 0 {
+				t.Fatalf("marker leaked to attacker: %d", len(got))
+			}
+			got := peerPending.flush()
+			if tc.state == "disconnected" || tc.state == "unaffected" {
+				if len(got) != 0 {
+					t.Fatalf("unaffected peer frames: %d", len(got))
+				}
+			} else {
+				idx := 0
+				if tc.pending {
+					if len(got) == 0 {
+						t.Fatal("missing pending create")
+					}
+					created, err := combatproto.DecodeServerTargetCreateNew(decodeSingleFrame(t, got[0]))
+					if err != nil || created.ID != int32(vid) {
+						t.Fatalf("pending create: %+v %v", created, err)
+					}
+					idx++
+				}
+				want := idx + 1
+				if peerCreated && tc.state == "live" {
+					want++
+				}
+				if len(got) != want {
+					t.Fatalf("expected %d ordered frames, got %d", want, len(got))
+				}
+				clear, err := combatproto.DecodeServerTarget(decodeSingleFrame(t, got[idx]))
+				if err != nil || clear.TargetVID != 0 || clear.HPPercent != 0 {
+					t.Fatalf("clear: %+v %v", clear, err)
+				}
+				if want > idx+1 {
+					assertSelfOnlyTargetDelete(t, got[idx+1:], int32(vid))
+				}
+			}
+			second := registry.AttemptSelectedStaticActorAttack(ownerID, vid, ownerTarget.SnapshotVersion, vid)
+			if !second.Accepted {
+				t.Fatalf("second hit: %+v", second)
+			}
+			if got := peerPending.flush(); len(got) != 0 {
+				t.Fatalf("repeated invalidation queued frames: %d", len(got))
+			}
+		})
+	}
+}
+
 func TestOperatorInvalidationDeletesOnlyCreatedSelectedMarker(t *testing.T) {
 	for _, tc := range []struct {
 		name, operation           string
