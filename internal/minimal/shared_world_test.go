@@ -1855,8 +1855,8 @@ func TestGameRuntimeStepSpawnGroupReturnHomeClearsStaleTargetAndEngagementWhenAc
 	}
 
 	ownerQueued := flushServerFrames(t, ownerFlow)
-	if len(ownerQueued) != 3 {
-		t.Fatalf("expected selected owner to receive return-step MOVE, CHANGE_SPEED, and target clear, got %d frames", len(ownerQueued))
+	if len(ownerQueued) != 4 {
+		t.Fatalf("expected selected owner to receive return-step MOVE, CHANGE_SPEED, target clear and marker delete, got %d frames", len(ownerQueued))
 	}
 	moveAck, err := movep.DecodeMoveAck(decodeSingleFrame(t, ownerQueued[0]))
 	if err != nil {
@@ -1876,6 +1876,7 @@ func TestGameRuntimeStepSpawnGroupReturnHomeClearsStaleTargetAndEngagementWhenAc
 	if clearTarget.TargetVID != 0 || clearTarget.HPPercent != 0 {
 		t.Fatalf("expected selected return-step target clear, got %+v", clearTarget)
 	}
+	assertSelfOnlyTargetDelete(t, ownerQueued[3:], int32(targetVID))
 	if snapshot, ok := runtime.CombatTargetSnapshot("ReturnStepOwner"); ok {
 		t.Fatalf("expected selected return-step to clear owner combat target snapshot, got %+v", snapshot)
 	}
@@ -2001,8 +2002,8 @@ func TestGameRuntimeAutomaticReturnStepClearsSelectedCombatState(t *testing.T) {
 	currentTime = currentTime.Add(bootstrapSpawnGroupReturnStepDelay)
 
 	ownerQueued := flushServerFrames(t, ownerFlow)
-	if len(ownerQueued) != 3 {
-		t.Fatalf("expected automatic return-step to queue MOVE, CHANGE_SPEED, and target clear for selected owner, got %d frames", len(ownerQueued))
+	if len(ownerQueued) != 4 {
+		t.Fatalf("expected automatic return-step to queue MOVE, CHANGE_SPEED, target clear and marker delete for selected owner, got %d frames", len(ownerQueued))
 	}
 	if _, err := movep.DecodeMoveAck(decodeSingleFrame(t, ownerQueued[0])); err != nil {
 		t.Fatalf("decode automatic return-step owner MOVE: %v", err)
@@ -2018,6 +2019,7 @@ func TestGameRuntimeAutomaticReturnStepClearsSelectedCombatState(t *testing.T) {
 	if clearTarget.TargetVID != 0 || clearTarget.HPPercent != 0 {
 		t.Fatalf("expected automatic return-step target clear, got %+v", clearTarget)
 	}
+	assertSelfOnlyTargetDelete(t, ownerQueued[3:], int32(targetVID))
 	if snapshot, ok := runtime.CombatTargetSnapshot("ReturnStepAutoOwner"); ok {
 		t.Fatalf("expected automatic return-step to clear runtime combat target snapshot, got %+v", snapshot)
 	}

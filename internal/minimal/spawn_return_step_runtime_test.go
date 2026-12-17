@@ -21,6 +21,156 @@ import (
 // table, buff, authored chase-speed formula, homeward CHANGE_SPEED,
 // operator-position CHANGE_SPEED, or cross-map MOVE/WARP. Zero-HP viewers
 // stay skipped.
+func TestReturnStepMarkerDeleteCases(t *testing.T) {
+	for _, tc := range []struct {
+		name, actorName, state string
+		pending                bool
+	}{
+		{"pending", "ReturnMarkerMob", "live", true},
+		{"drained", "ReturnMarkerMob", "live", false},
+		{"unmarked", "ActorNameExactlyThirtyThreeBytes!", "live", false},
+		{"dead-owner", "ReturnMarkerMob", "dead", false},
+		{"disconnected", "ReturnMarkerMob", "disconnected", false},
+		{"failed-save", "ReturnMarkerMob", "failed", false},
+		{"noop", "ReturnMarkerMob", "noop", false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			store := loginticket.NewFileStore(t.TempDir())
+			owner := peerVisibilityCharacter("StepMarkerOwner", 0x01030201, 0x02040201, 1700, 2800, 0, 101, 201)
+			peer := peerVisibilityCharacter("StepMarkerPeer", 0x01030202, 0x02040202, 1720, 2800, 0, 102, 202)
+			owner.MapIndex, peer.MapIndex = 42, 42
+			issuePeerTicket(t, store, "step-marker-owner", 0xA1010101, owner)
+			issuePeerTicket(t, store, "step-marker-peer", 0xA2020202, peer)
+			runtime, err := newGameRuntimeWithAccountStoreAndContentStores(config.Service{LegacyAddr: ":13000", PublicAddr: "127.0.0.1"}, store, nil, staticstore.NewMemoryStore(), interactionstore.NewMemoryStore())
+			if err != nil {
+				t.Fatal(err)
+			}
+			_, err = runtime.ImportContentBundle(contentbundle.Bundle{SpawnGroups: []contentbundle.SpawnGroup{{Ref: "practice.step_marker", Name: tc.actorName, MapIndex: 42, X: 1700, Y: 2800, RaceNum: 20350, CombatProfile: string(worldruntime.StaticActorCombatProfilePracticeMob)}}})
+			if err != nil {
+				t.Fatal(err)
+			}
+			group, ok := runtime.SpawnGroupByRef("practice.step_marker")
+			if !ok {
+				t.Fatal("missing actor")
+			}
+			flow, _ := enterGameWithLoginTicket(t, runtime.SessionFactory(), "step-marker-owner", 0xA1010101)
+			defer closeSessionFlow(t, flow)
+			peerFlow, _ := enterGameWithLoginTicket(t, runtime.SessionFactory(), "step-marker-peer", 0xA2020202)
+			defer closeSessionFlow(t, peerFlow)
+			flushServerFrames(t, flow)
+			flushServerFrames(t, peerFlow)
+			vid := uint32(group.EntityID)
+			selected, err := flow.HandleClientFrame(decodeSingleFrame(t, combatproto.EncodeClientTarget(combatproto.ClientTargetPacket{TargetVID: vid})))
+			if err != nil || len(selected) != 1 {
+				t.Fatalf("select: %d %v", len(selected), err)
+			}
+			if !tc.pending {
+				flushServerFrames(t, flow)
+			}
+			if tc.state == "dead" {
+				entity, ok := runtime.sharedWorld.playerEntityByName("StepMarkerOwner")
+				if !ok {
+					t.Fatal("owner missing")
+				}
+				owner.Points[bootstrapPlayerPointValueIndex] = 0
+				runtime.sharedWorld.UpdateCharacter(entity.Entity.ID, owner)
+			}
+			if tc.state == "disconnected" {
+				entity, ok := runtime.sharedWorld.playerEntityByName("StepMarkerOwner")
+				if !ok {
+					t.Fatal("owner missing")
+				}
+				runtime.sharedWorld.Leave(entity.Entity.ID)
+				flushServerFrames(t, flow)
+				flushServerFrames(t, peerFlow)
+			}
+			if tc.state != "noop" {
+				runtime.sharedWorld.mu.Lock()
+				actor, ok := runtime.sharedWorld.entities.StaticActor(group.EntityID)
+				if !ok {
+					runtime.sharedWorld.mu.Unlock()
+					t.Fatal("missing actor")
+				}
+				actor.Position = worldruntime.NewPosition(42, 2102, 2800)
+				_, ok = runtime.sharedWorld.entities.UpdateStaticActor(actor)
+				runtime.sharedWorld.mu.Unlock()
+				if !ok {
+					t.Fatal("drift")
+				}
+			}
+			if tc.state == "failed" {
+				runtime.staticStore = &failingStaticActorStore{}
+			}
+			_, ok = runtime.StepSpawnGroupReturnHome(group.EntityID, 100)
+			if ok == (tc.state == "failed") {
+				t.Fatalf("step success=%v", ok)
+			}
+			frames := flushServerFrames(t, flow)
+			if tc.state == "failed" || tc.state == "noop" || tc.state == "disconnected" {
+				if len(frames) != 0 {
+					t.Fatalf("unexpected frames: %d", len(frames))
+				}
+				return
+			}
+			i := 0
+			if tc.pending {
+				if len(frames) == 0 {
+					t.Fatal("missing pending create")
+				}
+				p, err := combatproto.DecodeServerTargetCreateNew(decodeSingleFrame(t, frames[0]))
+				if err != nil || p.ID != int32(vid) {
+					t.Fatalf("create=%+v %v", p, err)
+				}
+				i++
+			}
+			if tc.state != "dead" {
+				if len(frames) < i+2 {
+					t.Fatalf("missing movement: %d", len(frames))
+				}
+				if _, err := movep.DecodeMoveAck(decodeSingleFrame(t, frames[i])); err != nil {
+					t.Fatal(err)
+				}
+				i++
+				if _, err := worldproto.DecodeChangeSpeed(decodeSingleFrame(t, frames[i])); err != nil {
+					t.Fatal(err)
+				}
+				i++
+			}
+			if len(frames) <= i {
+				t.Fatalf("missing clear: %d", len(frames))
+			}
+			clear, err := combatproto.DecodeServerTarget(decodeSingleFrame(t, frames[i]))
+			if err != nil || clear.TargetVID != 0 || clear.HPPercent != 0 {
+				t.Fatalf("clear=%+v %v", clear, err)
+			}
+			i++
+			if tc.state == "live" && len(tc.actorName) <= 32 {
+				assertSelfOnlyTargetDelete(t, frames[i:], int32(vid))
+			} else if len(frames) != i {
+				t.Fatalf("unexpected marker: %d", len(frames)-i)
+			}
+			peerFrames := flushServerFrames(t, peerFlow)
+			if len(peerFrames) != 2 {
+				t.Fatalf("peer should get only move and speed: %d", len(peerFrames))
+			}
+			if _, err := movep.DecodeMoveAck(decodeSingleFrame(t, peerFrames[0])); err != nil {
+				t.Fatal(err)
+			}
+			if _, err := worldproto.DecodeChangeSpeed(decodeSingleFrame(t, peerFrames[1])); err != nil {
+				t.Fatal(err)
+			}
+			if _, ok := runtime.StepSpawnGroupReturnHome(group.EntityID, 100); !ok {
+				t.Fatal("repeat step")
+			}
+			for _, raw := range flushServerFrames(t, flow) {
+				if p, err := combatproto.DecodeServerTargetDelete(decodeSingleFrame(t, raw)); err == nil {
+					t.Fatalf("duplicate delete: %+v", p)
+				}
+			}
+		})
+	}
+}
+
 func TestGameRuntimeFlushServerFramesEmitsChangeSpeedOnDueSpawnGroupReturnStep(t *testing.T) {
 	store := loginticket.NewFileStore(t.TempDir())
 	viewer := peerVisibilityCharacter("ReturnSpeedViewer", 0x01030701, 0x02040701, 2301, 2800, 0, 101, 201)
