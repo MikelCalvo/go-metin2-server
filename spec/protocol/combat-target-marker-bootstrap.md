@@ -1,6 +1,6 @@
 # Combat Target-Marker Bootstrap
 
-This note freezes the owned server target-marker packet shapes for `go-metin2-server` and the narrow runtime emission policy: self-only `TARGET_CREATE_NEW` after accepted non-zero client `TARGET`, self-only `TARGET_UPDATE` on an already-selected actor's same-map chase step, and self-only `TARGET_DELETE` on explicit owner clear or owner movement causing selected-target range or visibility loss.
+This note freezes the owned server target-marker packet shapes for `go-metin2-server` and the narrow runtime emission policy: self-only `TARGET_CREATE_NEW` after accepted non-zero client `TARGET`, self-only `TARGET_UPDATE` on an already-selected actor's same-map chase step, and self-only `TARGET_DELETE` on explicit clear, movement/sync loss, operator invalidation or first-hit engagement invalidation as specified below.
 
 It sits next to:
 - `combat-training-dummy-bootstrap.md`
@@ -59,7 +59,7 @@ Payload layout:
 - header: `0x0A12`
 - payload length: `4`
 - total frame length: `8`
-- status: documented and codec-owned in `internal/proto/combat`; emitted on accepted explicit owner `TARGET(0)` or movement/sync range or visibility loss only for a marker successfully queued for the current selected target
+- status: documented and codec-owned in `internal/proto/combat`; emitted for successfully queued selected markers on explicit owner clear, movement/sync range or visibility loss, operator invalidation, and first-hit engagement invalidation
 
 Payload layout:
 1. `int32 id` (little-endian)
@@ -76,6 +76,10 @@ The same client dispatch table keeps these packets separate from the selected-ta
 ## Operator/runtime invalidation contract
 
 When an already-owned operator/runtime removal or in-place actor update clears the selected dummy and queues `TARGET(0, 0)`, queue exactly one self-only `TARGET_DELETE` for its successfully queued marker immediately after that clear. Preserve the existing actor teardown/refresh, target-clear and engagement-release order. A markerless or unselected actor cannot produce a delete; an explicit clear or target death must not duplicate it. An undrained create precedes its delete. This does not add a position marker update, peer/minimap fanout, or a new invalidation rule; other implicit clears remain outside this contract.
+
+## First-hit engagement invalidation contract
+
+When an accepted spawn-backed first-hit engagement clears another session's preselected target, retain its existing `TARGET(0, 0)` clear and queue exactly one self-only `TARGET_DELETE` immediately afterwards only for a successfully created marker on that same target and a live, connected session. A pending create stays ahead of the clear and delete. Failed encoding, dead or disconnected sessions, unaffected selectors and repeated invalidation cannot produce a delete. The attacker and other peers receive no marker frame; damage, aggro and rewards remain unchanged. Other implicit clears remain outside this contract.
 
 ## Current runtime rule
 
@@ -112,7 +116,7 @@ Current accepted combat behavior stays on the already-owned surfaces:
 - zero-HP edges continue to use `DEAD(vid)` plus `TARGET(0, 0)`,
 - projectile, PvP, duel, stun, quest, and minimap marker lifecycle remain on their own slices.
 
-This slice adds accepted non-zero `TARGET` → self-only `TARGET_CREATE_NEW`, already-selected same-map chase step → self-only `TARGET_UPDATE`, and accepted explicit `TARGET(0)` or owner movement/sync range or visibility loss → self-only `TARGET_DELETE` for that selected marker. Other clear causes, quest/minimap lifecycle and peer fanout remain deferred.
+This slice adds accepted non-zero `TARGET` → self-only `TARGET_CREATE_NEW`, already-selected same-map chase step → self-only `TARGET_UPDATE`, and accepted explicit clear, movement/sync range or visibility loss, operator invalidation, or first-hit engagement invalidation → self-only `TARGET_DELETE` for the successfully created selected marker. Other clear causes, quest/minimap lifecycle and peer fanout remain deferred.
 
 ## Non-goals
 
@@ -136,4 +140,4 @@ After this slice:
 - one successful same-map chase step for that still-selected living owner queues exactly one self-only `GC TARGET_UPDATE(id = int32(target_vid), x, y)` at the stepped coordinates without replacing the HP carrier,
 - accepted explicit owner `TARGET(0)` after a successfully queued selected non-zero marker queues exactly one self-only `TARGET_DELETE` for that marker id, without an HP echo; unencodable actor names still get HP acks but do not produce a marker or a delete, and repeated or rejected clears do not queue a delete,
 - owner movement/sync loss of a previously valid selected marker queues one self-only delete after `TARGET(0, 0)`; stale selections and failed marker creates do not,
-- rejected selection, ordinary hits, homeward/return-step movement, other implicit clears, and peer sockets still omit marker deletes.
+- rejected selection, ordinary hits without an affected selector, homeward/return-step movement, other implicit clears, and unaffected peer sockets still omit marker deletes.

@@ -54749,8 +54749,8 @@ func TestGameSessionFlowPracticeMobOwnerHitClearsPreselectedThirdPartyTarget(t *
 		t.Fatalf("expected owner attack to return target-refresh, self-only retaliation, and self damage-info, got %d frames", len(ownerAttackOut))
 	}
 	queuedClear := flushServerFrames(t, watcherFlow)
-	if len(queuedClear) != 3 {
-		t.Fatalf("expected queued stale-target clear plus mob and owner retaliation damage-info for watcher when owner first engages mob, got %d queued frames", len(queuedClear))
+	if len(queuedClear) != 4 {
+		t.Fatalf("expected queued stale-target clear, marker delete, and mob and owner retaliation damage-info for watcher when owner first engages mob, got %d queued frames", len(queuedClear))
 	}
 	clearTarget, err := combatproto.DecodeServerTarget(decodeSingleFrame(t, queuedClear[0]))
 	if err != nil {
@@ -54759,8 +54759,9 @@ func TestGameSessionFlowPracticeMobOwnerHitClearsPreselectedThirdPartyTarget(t *
 	if clearTarget.TargetVID != 0 || clearTarget.HPPercent != 0 {
 		t.Fatalf("expected queued watcher stale-target clear after owner engagement to be TARGET(0, 0), got %+v", clearTarget)
 	}
-	assertDamageInfoFrame(t, queuedClear[1], targetVID, int32(worldruntime.TrainingDummyBootstrapDamagePerNormalAttack), "after stale-target clear on owner engagement mob")
-	assertDamageInfoFrame(t, queuedClear[2], owner.VID, -bootstrapPracticeMobRetaliationPointDelta, "after stale-target clear on owner engagement owner retaliation")
+	assertSelfOnlyTargetDelete(t, queuedClear[1:2], int32(targetVID))
+	assertDamageInfoFrame(t, queuedClear[2], targetVID, int32(worldruntime.TrainingDummyBootstrapDamagePerNormalAttack), "after stale-target clear on owner engagement mob")
+	assertDamageInfoFrame(t, queuedClear[3], owner.VID, -bootstrapPracticeMobRetaliationPointDelta, "after stale-target clear on owner engagement owner retaliation")
 
 	watcherAttackOut, err := watcherFlow.HandleClientFrame(decodeSingleFrame(t, combatproto.EncodeClientAttack(combatproto.ClientAttackPacket{
 		AttackType: combatproto.ClientAttackTypeNormal,

@@ -3097,10 +3097,24 @@ func (r *sharedWorldRegistry) clearSelectedCombatTargetsWithMarkerLocked(targetV
 }
 
 func (r *sharedWorldRegistry) clearOtherSessionCombatTargetsLocked(ownerID uint64, targetVID uint32) {
-	if ownerID == 0 {
+	if r == nil || ownerID == 0 || targetVID == 0 {
 		return
 	}
-	r.clearSelectedCombatTargetsLocked(targetVID, ownerID)
+	for entityID, selectedVID := range r.sessionCombatTargets {
+		if entityID == ownerID || selectedVID != targetVID {
+			continue
+		}
+		markerVID := r.sessionCombatMarkers[entityID]
+		character, live := r.playerCharacter(entityID)
+		_, connected := r.sessionEntryLocked(entityID)
+		r.clearSessionCombatTargetLocked(entityID)
+		delete(r.sessionCombatMarkers, entityID)
+		frames := [][]byte{combatproto.EncodeServerClearTarget()}
+		if connected && live && !characterAtBootstrapHPFloor(character) && markerVID == targetVID {
+			frames = append(frames, combatproto.EncodeServerTargetDelete(combatproto.ServerTargetDeletePacket{ID: int32(markerVID)}))
+		}
+		r.enqueueToEntityLocked(entityID, frames)
+	}
 }
 
 func (r *sharedWorldRegistry) staticActorAggroLiteBlocksFreshTargetLocked(subjectID uint64, actor worldruntime.StaticEntity, targetVID uint32) bool {
