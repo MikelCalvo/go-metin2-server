@@ -35,7 +35,7 @@ An independent, clean-room Metin2 server emulator written in Go, targeting **TMP
 | :--- | :--- | :--- |
 | **01 · Open the gates** | ✅ Foundation in place | Secure connection, login, character selection, and world entry. |
 | **02 · Share the world** | 🟡 Integrated, still growing | Supported visibility, movement, chat, and map flows have automated coverage; client validation remains pending. |
-| **03 · Complete the PvE loop** | 🟡 Current focus | Connect supported combat, loot, equipment, NPC services, and recovery into a verified player journey. |
+| **03 · Complete the PvE loop** | 🟡 Current focus | One authored journey now passes an in-process automated test; widening it and validating it with a real client are still ahead. |
 | **04 · Expand the adventure** | ◇ Ahead | Richer quests, skills, social systems, and broader gameplay compatibility. |
 | **05 · Make it ready to host** | ◇ Ahead | Production data storage, operations, releases, and wider compatibility testing. |
 
@@ -52,18 +52,19 @@ These are **limited pre-alpha implementations**, not claims of complete legacy p
 | 🎒 **Items & economy** | Inventory, equipment, potions, loot pickup, NPC buying/selling, and early trade, storage, refining, and player-shop paths. |
 | 🏘️ **NPCs & content** | Importable content bundles, dialogue, travel, shops, warehouse services, crafting, and early quest-state behavior. Optional finite merchant stock and restocking are process-local. |
 | 💾 **Recovery & tooling** | File-backed progress, tested restart scenarios, backup/restore tools, and SQL migration/import tooling. |
+| 🧭 **First connected journey** | One authored path — login ticket, world entry, mob kill with EXP/gold and loot pickup, NPC quest turn-in, equipment, merchant buy/sell, then reconnect and reload from the same files — is covered by a single [automated test](docs/qa/automated-pve-journey.md). It drives decoded frames through the production handlers and file stores; it is not a real client. |
 
 **Still ahead:** a full quest scripting system, skills and broader combat rules, complete party/guild systems, production database-backed gameplay, and large-scale server operation.
 
-Automated tests cover supported components; they do not establish full client compatibility or a completed end-to-end PvE journey. Real-client QA remains pending and is deferred during development.
+Automated tests cover supported components and that one journey. They do not establish full client compatibility, real network or encrypted-transport behavior, crash durability, or broader PvE parity. Real-client QA remains pending and is deferred during development.
 
 ### What we're working toward next
 
-- **Make the loop feel connected:** fewer isolated features, more complete player journeys.
+- **Widen the connected loop:** supported variants and failure/restart cases beyond the single authored path, each with tests.
 - **Keep progress safe:** item integrity, rewards, death/restart, and reconnect recovery.
 - **Separate implementation from acceptance:** retain automated evidence now and prepare real-client validation for a later phase.
 
-Start with the short [roadmap](docs/roadmap.md) and [real-client PvE smoke run](docs/qa/smoke.md).
+Start with the short [roadmap](docs/roadmap.md), the [automated PvE journey](docs/qa/automated-pve-journey.md), and the [real-client PvE smoke run](docs/qa/smoke.md) template.
 
 ## Built in the open, with AI agents
 
