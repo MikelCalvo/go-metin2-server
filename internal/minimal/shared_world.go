@@ -3424,11 +3424,12 @@ func (r *sharedWorldRegistry) consumeCombatMarker(entityID uint64, targetVID uin
 	r.clearSessionCombatTargetLocked(entityID)
 }
 
-// queueOwnerMoveMarkerUpdate appends one self-only TARGET_UPDATE at the selected
-// actor's current coordinates after an accepted owner MOVE retained a valid
-// selection. It re-checks marker ownership, snapshot, visibility and range under
-// the registry lock so a concurrent invalidation cannot update a consumed marker.
-func (r *sharedWorldRegistry) queueOwnerMoveMarkerUpdate(entityID uint64, targetVID uint32, snapshotVersion uint64, pending *pendingServerFrames) bool {
+// queueOwnerMovementMarkerUpdate appends one self-only TARGET_UPDATE at the
+// selected actor's current coordinates after an accepted owner MOVE or
+// SYNC_POSITION retained a valid selection. It re-checks marker ownership,
+// snapshot, visibility and range under the registry lock so a concurrent
+// invalidation cannot update a consumed marker.
+func (r *sharedWorldRegistry) queueOwnerMovementMarkerUpdate(entityID uint64, targetVID uint32, snapshotVersion uint64, pending *pendingServerFrames) bool {
 	if r == nil || r.entities == nil || pending == nil || entityID == 0 || targetVID == 0 || snapshotVersion == 0 {
 		return false
 	}

@@ -214,11 +214,14 @@ func TestOwnerMoveRetainedSelectionQueuesSelfOnlyTargetUpdate(t *testing.T) {
 				assertOwnerMoveMarkerTags(t, fmt.Sprintf("MOVE to %v", to), flushServerFrames(t, f.flow), want, "")
 			}
 		}},
-		{name: "sync-position-omits-update", drain: true, run: func(t *testing.T, f *ownerMoveMarkerFixture) {
-			if out := f.sync(t, 1150, 2150); len(out) == 0 {
+		{name: "sync-position-reply-stays-update-free", drain: true, run: func(t *testing.T, f *ownerMoveMarkerFixture) {
+			// SYNC_POSITION now has its own retained-selection update; its direct
+			// reply must still never carry it (see combat_owner_sync_target_update_test.go).
+			direct := f.sync(t, 1150, 2150)
+			if len(direct) == 0 {
 				t.Fatal("SYNC_POSITION must still be accepted")
 			}
-			assertOwnerMoveMarkerTags(t, "queued after SYNC_POSITION", flushServerFrames(t, f.flow), nil, "")
+			assertOwnerMoveMarkerTags(t, "direct SYNC_POSITION reply", direct, nil, "")
 			f.assertStillSelected(t)
 		}},
 		{name: "stale-selection-omits-update", drain: true, run: func(t *testing.T, f *ownerMoveMarkerFixture) {

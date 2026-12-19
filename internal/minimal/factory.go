@@ -7702,7 +7702,7 @@ func newGameRuntimeWithOptionalGroundSQL(cfg config.Service, store loginticket.S
 					clearInvalidActiveSafeboxOpenAfterMovement(selected.X, selected.Y)
 					if retainedMarkerVID != 0 {
 						// Last, so it follows every frame this MOVE already queued.
-						sharedWorld.queueOwnerMoveMarkerUpdate(sharedWorldID, retainedMarkerVID, retainedMarkerSnapshot, pending)
+						sharedWorld.queueOwnerMovementMarkerUpdate(sharedWorldID, retainedMarkerVID, retainedMarkerSnapshot, pending)
 					}
 					return gameflow.Result{Accepted: true, Frames: [][]byte{
 						movep.EncodeMoveAck(ack),
@@ -7746,12 +7746,20 @@ func newGameRuntimeWithOptionalGroundSQL(cfg config.Service, store loginticket.S
 							return gameflow.SyncPositionResult{Accepted: false}
 						}
 						ack := ticketSyncPositionAckPacket(selected)
+						retainedMarkerVID, retainedMarkerSnapshot := uint32(0), uint64(0)
 						if liveSharedWorld {
 							sharedWorld.UpdateCharacterWithVisibilityTransition(sharedWorldID, previous, selected, [][]byte{movep.EncodeSyncPositionAck(ack)})
 							clearInvalidActiveCombatTargetAfterMovement(hadValidMarker)
+							if hadValidMarker && activeCombatTargetMarkerVID != 0 && activeCombatTargetMarkerVID == activeCombatTargetVID {
+								retainedMarkerVID, retainedMarkerSnapshot = activeCombatTargetVID, activeCombatTargetSnapshotVersion
+							}
 							clearInvalidActiveMerchantBuyAfterMovement()
 						}
 						clearInvalidActiveSafeboxOpenAfterMovement(selected.X, selected.Y)
+						if retainedMarkerVID != 0 {
+							// Last, so it follows every frame this SYNC_POSITION already queued.
+							sharedWorld.queueOwnerMovementMarkerUpdate(sharedWorldID, retainedMarkerVID, retainedMarkerSnapshot, pending)
+						}
 						return gameflow.SyncPositionResult{Accepted: true, Synchronization: ack}
 					}
 					return gameflow.SyncPositionResult{Accepted: false}
