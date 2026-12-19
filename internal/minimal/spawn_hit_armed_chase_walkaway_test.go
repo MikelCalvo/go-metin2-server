@@ -133,13 +133,16 @@ func TestGameRuntimeHitArmedSpawnGroupChaseSurvivesOwnerWalkOutsideAggroRadius(t
 	if !ownerMoveAckWithSpeed(t, moveOut) {
 		t.Fatalf("expected 1 immediate self move ack after walking out of aggro radius, got %d frames", len(moveOut))
 	}
-	if queued := flushServerFrames(t, ownerFlow); len(queued) != 0 {
+	if queued := flushServerFrames(t, ownerFlow); len(queued) != 1 {
 		for _, raw := range queued {
 			if target, err := combatproto.DecodeServerTarget(decodeSingleFrame(t, raw)); err == nil && target.TargetVID == 0 {
 				t.Fatalf("expected hit-armed walk outside aggro not to invent TARGET(0,0), got %+v among %d queued frames", target, len(queued))
 			}
 		}
-		t.Fatalf("expected hit-armed walk outside aggro to stay silent before chase/retaliation due times, got %d queued frames", len(queued))
+		t.Fatalf("expected hit-armed walk outside aggro to queue only the retained-selection TARGET_UPDATE before chase/retaliation due times, got %d queued frames", len(queued))
+	} else {
+		// The retained selected mob stays at its authored home (1700,2800).
+		requireOnlyOwnerMoveTargetUpdate(t, queued, targetVID, 1700, 2800)
 	}
 
 	ownerEntity, ok := runtime.sharedWorld.playerEntityByName("HitArmedWalkAwayOwner")

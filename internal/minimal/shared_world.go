@@ -3424,6 +3424,42 @@ func (r *sharedWorldRegistry) consumeCombatMarker(entityID uint64, targetVID uin
 	r.clearSessionCombatTargetLocked(entityID)
 }
 
+// queueOwnerMoveMarkerUpdate appends one self-only TARGET_UPDATE at the selected
+// actor's current coordinates after an accepted owner MOVE retained a valid
+// selection. It re-checks marker ownership, snapshot, visibility and range under
+// the registry lock so a concurrent invalidation cannot update a consumed marker.
+func (r *sharedWorldRegistry) queueOwnerMoveMarkerUpdate(entityID uint64, targetVID uint32, snapshotVersion uint64, pending *pendingServerFrames) bool {
+	if r == nil || r.entities == nil || pending == nil || entityID == 0 || targetVID == 0 || snapshotVersion == 0 {
+		return false
+	}
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	if _, ok := r.sessionEntryLocked(entityID); !ok {
+		return false
+	}
+	owner, ok := r.playerCharacter(entityID)
+	if !ok || characterAtBootstrapHPFloor(owner) {
+		return false
+	}
+	selected, ok := r.sessionCombatTargetLocked(entityID)
+	if !ok || selected != targetVID || r.sessionCombatMarkers[entityID] != targetVID {
+		return false
+	}
+	if r.staticActorCombatSnapshotLocked(uint64(targetVID)) != snapshotVersion {
+		return false
+	}
+	actor, ok := r.scopesLocked().VisibleStaticActorByVID(owner, targetVID)
+	if !ok || !worldruntime.StaticActorWithinInteractionRange(owner, actor, staticActorCombatTargetMaxDistance) {
+		return false
+	}
+	raw, ok := encodeSelectedTargetMarkerUpdateFrame(actor)
+	if !ok {
+		return false
+	}
+	pending.Enqueue([][]byte{raw})
+	return true
+}
+
 func (r *sharedWorldRegistry) SetMerchantWindowOpen(entityID uint64, open bool) bool {
 	if r == nil || entityID == 0 {
 		return false

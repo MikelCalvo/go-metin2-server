@@ -7687,15 +7687,23 @@ func newGameRuntimeWithOptionalGroundSQL(cfg config.Service, store loginticket.S
 						return gameflow.Result{Accepted: false}
 					}
 					ack := ticketMoveAckPacket(selected, packet)
+					retainedMarkerVID, retainedMarkerSnapshot := uint32(0), uint64(0)
 					if liveSharedWorld {
 						sharedWorld.UpdateCharacterWithVisibilityTransition(sharedWorldID, previous, selected, [][]byte{
 							movep.EncodeMoveAck(ack),
 							worldproto.EncodeChangeSpeed(ticketChangeSpeedPacket(selected)),
 						})
 						clearInvalidActiveCombatTargetAfterMovement(hadValidMarker)
+						if hadValidMarker && activeCombatTargetMarkerVID != 0 && activeCombatTargetMarkerVID == activeCombatTargetVID {
+							retainedMarkerVID, retainedMarkerSnapshot = activeCombatTargetVID, activeCombatTargetSnapshotVersion
+						}
 						clearInvalidActiveMerchantBuyAfterMovement()
 					}
 					clearInvalidActiveSafeboxOpenAfterMovement(selected.X, selected.Y)
+					if retainedMarkerVID != 0 {
+						// Last, so it follows every frame this MOVE already queued.
+						sharedWorld.queueOwnerMoveMarkerUpdate(sharedWorldID, retainedMarkerVID, retainedMarkerSnapshot, pending)
+					}
 					return gameflow.Result{Accepted: true, Frames: [][]byte{
 						movep.EncodeMoveAck(ack),
 						worldproto.EncodeChangeSpeed(ticketChangeSpeedPacket(selected)),

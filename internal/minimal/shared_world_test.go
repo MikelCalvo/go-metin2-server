@@ -45870,6 +45870,9 @@ func TestGameSessionFlowPracticeMobRetaliationPointLossPersistsAcrossPersistedMo
 	if !ownerMoveAckWithSpeed(t, moveOut) {
 		t.Fatalf("expected 1 self move-ack frame after persisted move, got %d", len(moveOut))
 	}
+	// The retained selected practice mob (authored at 1200,2200) gets one
+	// TARGET_UPDATE from the accepted MOVE; the delayed cadence below is separate.
+	requireOnlyOwnerMoveTargetUpdate(t, flushServerFrames(t, flow), targetVID, 1200, 2200)
 
 	currentTime = currentTime.Add(time.Second)
 	queued := flushServerFrames(t, flow)

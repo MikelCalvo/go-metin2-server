@@ -1,6 +1,6 @@
 # Combat Target-Marker Bootstrap
 
-This note freezes the owned server target-marker packet shapes for `go-metin2-server` and the narrow runtime emission policy: self-only `TARGET_CREATE_NEW` after accepted non-zero client `TARGET`, self-only `TARGET_UPDATE` on an already-selected actor's same-map chase step, and self-only `TARGET_DELETE` on explicit clear, movement/sync loss, operator invalidation, first-hit engagement invalidation or same-map return-home/return-step invalidation as specified below.
+This note freezes the owned server target-marker packet shapes for `go-metin2-server` and the narrow runtime emission policy: self-only `TARGET_CREATE_NEW` after accepted non-zero client `TARGET`, self-only `TARGET_UPDATE` on an already-selected actor's same-map chase step and after an accepted same-map owner `MOVE` that retains the selection, and self-only `TARGET_DELETE` on explicit clear, movement/sync loss, operator invalidation, first-hit engagement invalidation or same-map return-home/return-step invalidation as specified below.
 
 It sits next to:
 - `combat-training-dummy-bootstrap.md`
@@ -45,7 +45,7 @@ Encoding requires the name to fit the fixed 33-byte field with a terminating NUL
 - header: `0x0A11`
 - payload length: `12`
 - total frame length: `16`
-- status: documented, codec-owned in `internal/proto/combat`, and emitted once as a self-only companion on one successful same-map selected-target chase step
+- status: documented, codec-owned in `internal/proto/combat`, and emitted once as a self-only companion on one successful same-map selected-target chase step and once after an accepted same-map owner `MOVE` that retains a valid selected marker
 
 Payload layout:
 1. `int32 id` (little-endian)
@@ -120,6 +120,12 @@ The companion is presentation only, not a second combat simulation:
 
 Unsupported or rejected non-zero `TARGET` requests stay fail-closed with no HP ack and no marker companion.
 
+## Owner MOVE retained-selection update contract
+
+After an accepted same-map owner client `MOVE` (never `SYNC_POSITION`) for a living owner, queue exactly one self-only `TARGET_UPDATE(id = int32(target_vid), x, y)` when, after the existing visibility and combat-band check, the owner still holds the same selected actor, that selection's `TARGET_CREATE_NEW` was successfully queued, and the selection still matches the actor's current combat snapshot. `x` and `y` are the selected actor's current coordinates, not the owner's, and are sent even when the actor has not moved. The update is appended to the owner's pending-frame queue after every frame that the same `MOVE` already queued there, so an undrained `TARGET_CREATE_NEW` and any visibility frames precede it. The direct `MOVE` reply (`MOVE` ack and `CHANGE_SPEED`) is unchanged and never contains the update. Each accepted retaining `MOVE` queues its own update, so repeated movement repeats it.
+
+No update is queued for a markerless selection (including an actor name the marker encoder rejects), an unselected owner, a stale selection, a rejected `MOVE` (owner at the bootstrap `0`-HP floor, open private shop, failed position persistence) or a transfer `MOVE`. When the `MOVE` takes the selected actor outside visibility or the combat band, the existing `TARGET(0, 0)`, engagement release and conditional `TARGET_DELETE` stay exactly as specified above and the cleared marker is not also updated. Peers receive no update. `SYNC_POSITION`, target selection, hit results, peer fanout, persistence and other movement behaviour are unchanged.
+
 ## Relationship to current combat slices
 
 Current accepted combat behavior stays on the already-owned surfaces:
@@ -140,7 +146,7 @@ This slice does not freeze:
 - replacing selected-combat-target `TARGET(0x0A10)` with marker packets,
 - using marker packets as combat hit, death, or reward feedback,
 - `TARGET_DELETE` on other implicit target clears, death or other lifecycle events,
-- emitting `TARGET_UPDATE` on hits, player `MOVE` / `SYNC_POSITION`, homeward, return-step, or operator position changes.
+- emitting `TARGET_UPDATE` on hits, player `SYNC_POSITION`, homeward, return-step, or operator position changes.
 
 ## Success definition
 
@@ -150,6 +156,7 @@ After this slice:
 - malformed or wrong-header frames fail closed at the codec layer,
 - an accepted non-zero client `TARGET` still returns one self-only `GC TARGET(target_vid, hp_percent)` and queues one self-only `GC TARGET_CREATE_NEW` using the already-owned actor name/VID and `type = character` when the name is encodable (up to 32 bytes),
 - one successful same-map chase step for that still-selected living owner queues exactly one self-only `GC TARGET_UPDATE(id = int32(target_vid), x, y)` at the stepped coordinates without replacing the HP carrier,
+- one accepted same-map owner `MOVE` that retains a valid selected actor and successfully created marker queues exactly one self-only `GC TARGET_UPDATE(id = int32(target_vid), x, y)` at the actor's current coordinates after the pending frames that `MOVE` already queued; markerless, stale, rejected, zero-HP and range/visibility-loss cases queue none,
 - accepted explicit owner `TARGET(0)` after a successfully queued selected non-zero marker queues exactly one self-only `TARGET_DELETE` for that marker id, without an HP echo; unencodable actor names still get HP acks but do not produce a marker or a delete, and repeated or rejected clears do not queue a delete,
 - owner movement/sync loss of a previously valid selected marker queues one self-only delete after `TARGET(0, 0)`; stale selections and failed marker creates do not,
 - rejected selection, ordinary hits without an affected selector, homeward movement, other implicit clears apart from the same-map return contracts above, and unaffected peer sockets still omit marker deletes.
