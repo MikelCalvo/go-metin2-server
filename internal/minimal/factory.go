@@ -5020,6 +5020,7 @@ func newGameRuntimeWithOptionalGroundSQL(cfg config.Service, store loginticket.S
 		var joinedSharedWorld bool
 		var activeCombatTargetVID uint32
 		var activeCombatTargetMarkerVID uint32
+		var reentryCombatMarkerVID uint32
 		var activeCombatTargetSnapshotVersion uint64
 		var killingFlyTargetVID uint32
 		var killingFlySnapshotVersion uint64
@@ -7649,6 +7650,10 @@ func newGameRuntimeWithOptionalGroundSQL(cfg config.Service, store loginticket.S
 					}
 					trailingFrames = append(trailingFrames, sharedWorld.VisibleStaticActorFrames(selected)...)
 					trailingFrames = append(trailingFrames, sharedWorld.VisibleGroundItemFrames(selected)...)
+					if reentryCombatMarkerVID != 0 {
+						pending.Enqueue([][]byte{combatproto.EncodeServerTargetDelete(combatproto.ServerTargetDeletePacket{ID: int32(reentryCombatMarkerVID)})})
+						reentryCombatMarkerVID = 0
+					}
 					return worldentry.EnterGameResult{BootstrapFrames: bootstrapFrames, TrailingFrames: trailingFrames}
 				},
 			},
@@ -8636,6 +8641,9 @@ func newGameRuntimeWithOptionalGroundSQL(cfg config.Service, store loginticket.S
 							return gameflow.ChatResult{Accepted: true, Frames: logoutFrames, NextPhase: session.PhaseClose}
 						case "phase_select":
 							phaseSelectFrames := prependMerchantCloseFrame(prependMyShopCloseFrame(prependCubeCloseFrame(prependSafeboxCloseFrame(prependExchangeCloseFrame(nil)))))
+							if joinedSharedWorld && activeCombatTargetMarkerVID != 0 && activeCombatTargetMarkerVID == activeCombatTargetVID {
+								reentryCombatMarkerVID = sharedWorld.freezeReentryCombatMarker(sharedWorldID, activeCombatTargetVID, activeCombatTargetSnapshotVersion, pending)
+							}
 							clearActiveCombatTarget()
 							leaveSharedWorld()
 							hasSelected = false

@@ -56369,9 +56369,7 @@ func TestGameSessionFlowStaticActorCombatTargetClearsAcrossPhaseSelectReenter(t 
 	if len(secondEnter) != 8 {
 		t.Fatalf("expected 8 second bootstrap frames with visible training dummy, got %d", len(secondEnter))
 	}
-	if queued := flushServerFrames(t, flow); len(queued) != 0 {
-		t.Fatalf("expected no queued frames after second enter, got %d", len(queued))
-	}
+	assertSelfOnlyTargetDelete(t, flushServerFrames(t, flow), int32(actor.EntityID))
 
 	attackWithoutReselect, err := flow.HandleClientFrame(decodeSingleFrame(t, combatproto.EncodeClientAttack(combatproto.ClientAttackPacket{AttackType: combatproto.ClientAttackTypeNormal, TargetVID: uint32(actor.EntityID)})))
 	if err != nil {

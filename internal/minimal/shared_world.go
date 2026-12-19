@@ -3420,6 +3420,24 @@ func (r *sharedWorldRegistry) consumeCombatMarker(entityID uint64, targetVID uin
 	r.clearSessionCombatTargetLocked(entityID)
 }
 
+// freezeReentryCombatMarker transfers only this socket's still-selected marker
+// out of shared-world ownership before the ordinary silent leave reset.
+func (r *sharedWorldRegistry) freezeReentryCombatMarker(entityID uint64, targetVID uint32, snapshotVersion uint64, pending *pendingServerFrames) uint32 {
+	if r == nil || pending == nil || targetVID == 0 {
+		return 0
+	}
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	entry, live := r.sessionEntryLocked(entityID)
+	selected, selectedOK := r.sessionCombatTargetLocked(entityID)
+	if !live || entry.FrameSink != pending || !selectedOK || selected != targetVID ||
+		r.sessionCombatMarkers[entityID] != targetVID || r.staticActorCombatSnapshotLocked(uint64(targetVID)) != snapshotVersion {
+		return 0
+	}
+	delete(r.sessionCombatMarkers, entityID)
+	return targetVID
+}
+
 func (r *sharedWorldRegistry) SetMerchantWindowOpen(entityID uint64, open bool) bool {
 	if r == nil || entityID == 0 {
 		return false

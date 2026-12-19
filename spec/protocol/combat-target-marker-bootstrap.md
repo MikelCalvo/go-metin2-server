@@ -89,6 +89,10 @@ A successful exact return-home on the same map, including the existing at-home l
 
 A successful moving same-map return-step, whether manual or due, queues one self-only `TARGET_DELETE` immediately after the existing selection clear only for a live connected selector whose matching marker create was successfully queued. A pending create stays earlier in its queue; retained-viewer `MOVE`, `CHANGE_SPEED`, engagement release and target clear keep their existing order. Unmarked, dead, disconnected or nonselected owners, failed or no-op steps, and repeated steps without reselection produce no delete. No marker update, scheduling change, cross-map choreography, exact return-home change or operator position update is introduced.
 
+## Same-socket fresh bootstrap re-entry
+
+On `/phase_select`, freeze the successfully queued marker for the matching selected target only while its old session and frame sink are still owned by this socket. Keep that frozen socket-local identity across the existing silent combat reset and leave; do not emit a delete for the leave itself. After a successful fresh `EnterGame`, queue exactly one self-only `TARGET_DELETE` for the frozen marker before discarding it. A pending create stays earlier in the same queue; the ordinary selection reset and fresh-world reply remain unchanged. Failed or rejected re-entry retains the frozen identity without sending a delete; repeating a successful reset without reselection sends nothing. An absent, failed or stale-owned create and a new socket cannot produce a delete. Transfer, death, disconnect, peer fanout and quest/minimap behavior remain unchanged.
+
 ## Current runtime rule
 
 The shipped runtime now emits `TARGET_CREATE_NEW` only on this accepted non-zero `TARGET` seam:
