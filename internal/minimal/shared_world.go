@@ -3386,6 +3386,10 @@ func (r *sharedWorldRegistry) selectCombatTarget(entityID uint64, targetVID uint
 	if !attempt.Accepted {
 		return attempt, false
 	}
+	previous, selected := r.sessionCombatTargetLocked(entityID)
+	if selected && previous != targetVID && r.sessionCombatMarkers[entityID] == previous && pending != nil {
+		pending.Enqueue([][]byte{combatproto.EncodeServerTargetDelete(combatproto.ServerTargetDeletePacket{ID: int32(previous)})})
+	}
 	r.setSessionCombatTargetLocked(entityID, targetVID)
 	resolution := staticActorCombatTargetResolution{Accepted: true, Actor: attempt.Actor, Packet: &combatproto.ServerTargetPacket{TargetVID: targetVID, HPPercent: attempt.HPPercent}}
 	created := maybeEnqueueAcceptedTargetCreateNew(pending, resolution)

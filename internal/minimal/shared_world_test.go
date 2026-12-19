@@ -13441,6 +13441,7 @@ func TestNewGameSessionFactoryPracticeMobRetargetDoesNotReleaseEngagedMobToThird
 	}
 
 	drainAcceptedTargetCreateNewIfQueued(t, ownerFlow)
+	assertSelfOnlyTargetDelete(t, flushServerFrames(t, ownerFlow), int32(firstTargetVID))
 	watcherStolenTarget, err := watcherFlow.HandleClientFrame(decodeSingleFrame(t, combatproto.EncodeClientTarget(combatproto.ClientTargetPacket{TargetVID: firstTargetVID})))
 	if err != nil {
 		t.Fatalf("unexpected watcher target-selection dispatch error for owner-engaged mob: %v", err)
@@ -54381,9 +54382,7 @@ func TestGameSessionFlowPracticeMobDelayedServerOriginRetaliationStopsAfterTarge
 
 	drainAcceptedTargetCreateNewIfQueued(t, flow)
 	currentTime = currentTime.Add(time.Second)
-	if queued := flushServerFrames(t, flow); len(queued) != 0 {
-		t.Fatalf("expected delayed retaliation cadence to stop after target replacement, got %d queued frames", len(queued))
-	}
+	assertSelfOnlyTargetDelete(t, flushServerFrames(t, flow), int32(firstTargetVID))
 }
 
 func TestGameSessionFlowPracticeMobDelayedServerOriginRetaliationStopsAfterMovementClearsTarget(t *testing.T) {
@@ -56707,6 +56706,7 @@ func TestGameSessionFlowStaticActorAttackRetargetDoesNotBypassCadenceWindow(t *t
 		t.Fatalf("expected second target selection inside cadence window to return 1 frame, got frames=%d err=%v", len(retargetOut), err)
 	}
 	drainAcceptedTargetCreateNewIfQueued(t, flow)
+	assertSelfOnlyTargetDelete(t, flushServerFrames(t, flow), int32(firstVID))
 	retargetAttack, err := flow.HandleClientFrame(decodeSingleFrame(t, combatproto.EncodeClientAttack(combatproto.ClientAttackPacket{
 		AttackType: combatproto.ClientAttackTypeNormal,
 		TargetVID:  secondVID,

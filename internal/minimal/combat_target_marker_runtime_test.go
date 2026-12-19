@@ -819,10 +819,8 @@ func TestGameSessionFlowTargetClearSkipsMarkerWhenAcceptedNameCannotBeEncoded(t 
 
 	selectTarget(shortVID)
 	flushSelfOnlyTargetCreateNew(t, flow, "ShortDummy", shortVID)
-	selectTarget(longVID) // supersedes the marker without creating a new one
-	if queued := flushServerFrames(t, flow); len(queued) != 0 {
-		t.Fatalf("unencodable replacement invented marker frames: %d", len(queued))
-	}
+	selectTarget(longVID) // supersedes the old marker without creating a new one
+	assertSelfOnlyTargetDelete(t, flushServerFrames(t, flow), int32(shortVID))
 	clearTarget()
 	if queued := flushServerFrames(t, flow); len(queued) != 0 {
 		t.Fatalf("clear of unencodable replacement deleted another marker: %d", len(queued))
