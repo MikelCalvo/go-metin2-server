@@ -10797,6 +10797,13 @@ func newGameRuntimeWithOptionalGroundSQL(cfg config.Service, store loginticket.S
 						// same presentation after that prefix only for visible live peers.
 						sharedWorld.EnqueueStaticActorFramesToVisiblePeers(resolution.Actor.EntityID, sharedWorldID, [][]byte{flyFrame})
 					}
+					// An armed non-lethal hit consumed the intent above. Its one
+					// type-0 companion follows the hit's target result frames; the
+					// killing branch above already owns its own companion.
+					var nonLethalFlyFrame []byte
+					if !resolution.ClearActiveTarget && flySelected && resolution.Actor.EntityID != 0 && uint32(resolution.Actor.EntityID) == flyEndVID {
+						nonLethalFlyFrame = encodeBootstrapCreateFly(flyStartVID, flyEndVID)
+					}
 					deathRewardScalarAccountSaveFailed := false
 					if !resolution.DeathReward.Empty() {
 						attackFrames := append([][]byte(nil), frames...)
@@ -10929,6 +10936,13 @@ func newGameRuntimeWithOptionalGroundSQL(cfg config.Service, store loginticket.S
 					}
 					retaliation, ok, clearTarget := contentPracticeMobRetaliationPointChange(runtime, selectedPlayer, resolution.Actor, resolution.ClearActiveTarget)
 					if !ok {
+						if len(nonLethalFlyFrame) != 0 {
+							// Standalone and retaliation-less hits end here: the
+							// companion follows their TARGET/DAMAGE_INFO frames and
+							// precedes any sitting STUN presentation.
+							frames = append(frames, nonLethalFlyFrame)
+							sharedWorld.EnqueueStaticActorFramesToVisiblePeers(resolution.Actor.EntityID, sharedWorldID, [][]byte{nonLethalFlyFrame})
+						}
 						maybeEnqueueSittingStandaloneDummyStun(runtime, sharedWorldID, pending, activeCharacterPosition, resolution)
 						return gameflow.AttackResult{Accepted: true, Frames: frames}
 					}
@@ -10944,6 +10958,9 @@ func newGameRuntimeWithOptionalGroundSQL(cfg config.Service, store loginticket.S
 						frames = append(frames, combatproto.EncodeServerClearTarget())
 						if len(resolution.SelfPostMutationFrames) != 0 {
 							frames = append(frames, resolution.SelfPostMutationFrames...)
+						}
+						if len(nonLethalFlyFrame) != 0 {
+							frames = append(frames, nonLethalFlyFrame)
 						}
 						frames = append(frames, ownerRetaliationDamageInfo)
 						stablePeerFrames = [][]byte{deadRaw}
@@ -10961,6 +10978,15 @@ func newGameRuntimeWithOptionalGroundSQL(cfg config.Service, store loginticket.S
 						if ownsLiveSharedWorldSession() && len(resolution.PeerPostMutationFrames) != 0 {
 							sharedWorld.EnqueueStaticActorFramesToVisiblePeers(resolution.Actor.EntityID, sharedWorldID, resolution.PeerPostMutationFrames)
 						}
+					}
+					if len(nonLethalFlyFrame) != 0 {
+						// Owner: directly after the target DAMAGE_INFO and before the
+						// owner retaliation echo (the floor stream already holds it in
+						// that slot). Peers: after their existing fanout for this hit.
+						if !clearTarget {
+							persistedFrames = append(persistedFrames, nonLethalFlyFrame)
+						}
+						sharedWorld.EnqueueStaticActorFramesToVisiblePeers(resolution.Actor.EntityID, sharedWorldID, [][]byte{nonLethalFlyFrame})
 					}
 					if !clearTarget {
 						persistedFrames = append(persistedFrames, ownerRetaliationDamageInfo)

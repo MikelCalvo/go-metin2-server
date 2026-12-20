@@ -160,6 +160,8 @@ Unsupported `FLY_TARGETING` without that selected-target policy, plus every `ADD
 
 This preserves the known wire layout for skill/bow target-position traffic without pretending that projectile hit resolution, multi-target skills, ranged hit formulas, or skill resource/cooldown formulas are already owned. The first `CREATE_FLY` companion, including the bootstrap presentation `SHOOT` seam, is documented in `combat-fly-effect-bootstrap.md`.
 
+An accepted `FLY_TARGETING` additionally arms one subsequent accepted normal `ATTACK` on that same actor/version. That armed hit (killing or non-lethal) adds exactly one type-0 `CREATE_FLY` for the owner and for currently visible live peers after the hit's existing result frames, as frozen in `combat-fly-effect-bootstrap.md`; the hit's `TARGET`, `DAMAGE_INFO`, HP mutation, `250ms` cadence and retaliation are otherwise unchanged. Unarmed, ADD-only, rejected and cadence-denied hits gain nothing.
+
 ## First owned on-click ingress
 
 Client and legacy-oracle source inspection also shows a client -> server click request in the target/UI family:

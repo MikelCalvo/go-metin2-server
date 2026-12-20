@@ -1,6 +1,6 @@
 # Combat Fly-Effect Bootstrap
 
-This note freezes the first owned server fly-effect packet shapes for `go-metin2-server` and a narrow runtime emission policy: `CREATE_FLY` accompanies accepted client `FLY_TARGETING`, bootstrap presentation `USE_SKILL` and `SHOOT`, and a selected-target normal `ATTACK` that kills a visible combat actor **after an accepted fly-targeting intent**. Accepted client `FLY_TARGETING`, same-target `ADD_FLY_TARGETING`, `USE_SKILL(skill_vnum = 1)` and `SHOOT(shoot_type = 1)` also queue that same `CREATE_FLY` to currently visible live peers that can see the selected target; accepted primary `FLY_TARGETING` also echoes to the owner and live peers that can see both shooter and target.
+This note freezes the first owned server fly-effect packet shapes for `go-metin2-server` and a narrow runtime emission policy: `CREATE_FLY` accompanies accepted client `FLY_TARGETING`, bootstrap presentation `USE_SKILL` and `SHOOT`, and a selected-target normal `ATTACK` against a visible combat actor (lethal or not) **after an accepted fly-targeting intent**. Accepted client `FLY_TARGETING`, same-target `ADD_FLY_TARGETING`, `USE_SKILL(skill_vnum = 1)` and `SHOOT(shoot_type = 1)` also queue that same `CREATE_FLY` to currently visible live peers that can see the selected target; accepted primary `FLY_TARGETING` also echoes to the owner and live peers that can see both shooter and target.
 
 It sits next to:
 - `combat-normal-attack-bootstrap.md`
@@ -9,7 +9,7 @@ It sits next to:
 
 ## Scope
 
-This note owns three fixed server-to-client packet codecs plus selected-target `FLY_TARGETING`/`ADD_FLY_TARGETING`, bootstrap presentation `USE_SKILL`/`SHOOT`, and one selected-target killing-hit emission rule.
+This note owns three fixed server-to-client packet codecs plus selected-target `FLY_TARGETING`/`ADD_FLY_TARGETING`, bootstrap presentation `USE_SKILL`/`SHOOT`, and the selected-target armed-hit emission rule (killing and non-lethal).
 
 The packets are:
 
@@ -82,7 +82,7 @@ The shipped runtime now emits `CREATE_FLY` on four presentation-only seams that 
 The seams are:
 
 1. client `FLY_TARGETING(0x0404)`; the request coordinates are copied into the owner and eligible peer echoes and are not used as hit timing, travel, or a second target
-2. client `ADD_FLY_TARGETING(0x0405)` naming that same currently selected target; the request coordinates are copied into its matching owner and eligible peer echoes, with no chain/list state or killing-hit intent
+2. client `ADD_FLY_TARGETING(0x0405)` naming that same currently selected target; the request coordinates are copied into its matching owner and eligible peer echoes, with no chain/list state or armed-hit intent
 3. client `USE_SKILL(0x0402)` whose `skill_vnum` is the bootstrap presentation value `1`
 4. client `SHOOT(0x0403)` whose `shoot_type` is the bootstrap presentation value `1`; the packet has no target field, so the end VID is the already selected combat target
 
@@ -103,7 +103,7 @@ An accepted client `ADD_FLY_TARGETING` instead returns its matching `GC ADD_FLY_
 - it does not emit knockdown or PvP/duel packets
 - neither targeting echo replaces `CREATE_FLY`, `DAMAGE_INFO`, `TARGET`, or `DEAD`
 
-Unsupported `FLY_TARGETING` and `ADD_FLY_TARGETING` stay fail-closed: missing selection, `target_vid = 0`, VID mismatch, stale/dead/invisible/out-of-range targets, and zero-HP owners return no frames and leave combat state unchanged. `USE_SKILL` uses the same fail-closed rule, and any `skill_vnum` other than bootstrap presentation `1` also stays fail-closed. `SHOOT` uses the same selected-target rule, and any `shoot_type` other than bootstrap presentation `1` also stays fail-closed. Non-lethal or rejected `ATTACK` still do not emit `CREATE_FLY` or a targeting echo; killing `ATTACK` emits no targeting echo. Repeating either accepted targeting request emits another corresponding owner and eligible peer echo and owner `CREATE_FLY`; both targeting requests queue peer `CREATE_FLY`. Repeating accepted `USE_SKILL` or `SHOOT` emits another presentation `CREATE_FLY` and still omits targeting echoes; this slice does not own a skill cooldown or a shot cooldown.
+Unsupported `FLY_TARGETING` and `ADD_FLY_TARGETING` stay fail-closed: missing selection, `target_vid = 0`, VID mismatch, stale/dead/invisible/out-of-range targets, and zero-HP owners return no frames and leave combat state unchanged. `USE_SKILL` uses the same fail-closed rule, and any `skill_vnum` other than bootstrap presentation `1` also stays fail-closed. `SHOOT` uses the same selected-target rule, and any `shoot_type` other than bootstrap presentation `1` also stays fail-closed. Unarmed or rejected `ATTACK` still do not emit `CREATE_FLY` or a targeting echo; an armed accepted normal hit (killing or non-lethal) emits one `CREATE_FLY` as frozen in the relationship section below and never a targeting echo. Repeating either accepted targeting request emits another corresponding owner and eligible peer echo and owner `CREATE_FLY`; both targeting requests queue peer `CREATE_FLY`. Repeating accepted `USE_SKILL` or `SHOOT` emits another presentation `CREATE_FLY` and still omits targeting echoes; this slice does not own a skill cooldown or a shot cooldown.
 
 ## Relationship to current combat slices
 
@@ -113,7 +113,13 @@ Current accepted normal attacks still use the already-owned combat presentation 
 - content practice-mob retaliation continues to use `PLAYER_POINT_CHANGE` and the current delayed server-frame cadence,
 - sitting standalone dummy hits may still queue the owned self-only `STUN` companion.
 
-The killing-hit companion reuses the selected-target visibility/version check before damage: an accepted client `FLY_TARGETING` for the current selection arms **one** subsequent accepted normal hit on that same actor/version. `ADD_FLY_TARGETING` alone does not arm or consume this intent. Only if that hit actually crosses the zero-HP edge does it emit one `CREATE_FLY(type=0, start_vid=owner_vid, end_vid=target_vid)` to the owner and queue that same frame once to currently visible live peers that can see the killed actor. A non-lethal accepted hit consumes the intent without a killing fly; rejected/cadence-denied hits do not consume it. Explicit target clear, changed selection/version, or session reset discards the intent; stale or dead targets still fail closed. On the owner socket the killing fly follows `DEAD(target_vid)`, `TARGET(0, 0)` and the existing killing-hit `DAMAGE_INFO`, and precedes any owned reward. Peer death fanout keeps its existing `DEAD` / optional selected-peer `TARGET` clear / `DAMAGE_INFO` prefix, then the fly is queued after that prefix. Zero-HP or out-of-visibility peers receive no new frame. A plain killing hit, an ADD-only intent, or a non-lethal consumed intent never creates a killing-hit peer fly. This does not add hit delay, a second damage path or another targeting echo; chained ADD_FLY_TARGETING, travel duration and visual types beyond type=0 remain deferred.
+The armed-hit companion reuses the selected-target visibility/version check before damage: an accepted client `FLY_TARGETING` for the current selection arms **one** subsequent accepted normal hit on that same actor/version. `ADD_FLY_TARGETING` alone does not arm or consume this intent. Explicit target clear, changed selection/version, or session reset discards the intent; stale or dead targets still fail closed. Every accepted normal hit consumes the intent whether it kills or not, so the next hit is unarmed unless the client sends another `FLY_TARGETING`; a rejected or cadence-denied attack consumes nothing and emits nothing.
+
+**Killing hit.** If the armed hit crosses the zero-HP edge it emits one `CREATE_FLY(type=0, start_vid=owner_vid, end_vid=target_vid)` to the owner and queues that same frame once to currently visible live peers that can see the killed actor. On the owner socket the killing fly follows `DEAD(target_vid)`, `TARGET(0, 0)` and the existing killing-hit `DAMAGE_INFO`, and precedes any owned reward. Peer death fanout keeps its existing `DEAD` / optional selected-peer `TARGET` clear / `DAMAGE_INFO` prefix, then the fly is queued after that prefix.
+
+**Non-lethal hit.** If the armed hit leaves the actor alive it emits exactly one identical `CREATE_FLY(type=0, start_vid=owner_vid, end_vid=target_vid)` to the owner after the target `DAMAGE_INFO` and before the owner's retaliation `DAMAGE_INFO` echo, if any. The same frame is queued once to each currently visible live peer that can see the target, after the peer's existing `DAMAGE_INFO` for that hit. `TARGET`, `DAMAGE_INFO`, HP, the `250ms` cadence window and retaliation are unchanged. Spawn-backed owned profiles keep their existing owner order `TARGET`, retaliation `PLAYER_POINT_CHANGE`, target `DAMAGE_INFO`, owner retaliation `DAMAGE_INFO`; the companion is placed directly after the target `DAMAGE_INFO` for the owner and for visible live peers (peers see target `DAMAGE_INFO`, fly, then the owner retaliation echo). A hit whose profile emits no target `DAMAGE_INFO` (for example a spawn-backed profile without retaliation) places the companion directly after `TARGET`, and peers receive only the companion. If that same hit's retaliation drops the owner to the zero-HP floor, the existing death-floor stream is kept: on the owner socket the companion sits directly after the target `DAMAGE_INFO` and before the owner floor `DAMAGE_INFO`, and each currently visible live peer that can see the target receives it once, queued after that peer's existing floor fanout (`DEAD(owner)`, target `DAMAGE_INFO`, owner `DAMAGE_INFO`, then the fly); the floor neither suppresses nor duplicates it, and the intent stays consumed.
+
+Zero-HP or out-of-visibility peers receive no new frame. A plain (unarmed) hit, an ADD-only intent, a hit after a changed selection, or a hit that follows an already-consumed intent never creates a companion, and a killing hit never receives a second one. This does not add hit delay, a second damage path or another targeting echo; chained ADD_FLY_TARGETING, travel duration and visual types beyond type=0 remain deferred.
 
 ## Non-goals
 
@@ -124,7 +130,7 @@ This slice does not freeze:
 - visual effect type meanings beyond bootstrap `CREATE_FLY` `type = 0`,
 - multi-target or chained projectile behavior beyond the same-selected-target `ADD_FLY_TARGETING` echo,
 - skill damage, resources and cooldowns beyond presentation-only peer fly fanout,
-- projectile effects on other hit kinds or on unarmed kills,
+- projectile effects on unarmed hits or unarmed kills, on rejected hits, or a second companion for one armed hit,
 - any replacement for `DAMAGE_INFO`, `TARGET`, or `DEAD` as the current combat result surfaces.
 
 ## Success definition
@@ -139,6 +145,6 @@ After this slice:
 - an accepted client `SHOOT` with bootstrap presentation `shoot_type = 1` while that same target is selected emits the same `CREATE_FLY` to the owner and currently visible live peers that can see the target, skipping peers at the bootstrap `0`-HP floor,
 - that `CREATE_FLY` does not mutate HP, cadence, retaliation, selection, points, inventory, or persistence, and it does not spend skill points or start a cooldown,
 - `USE_SKILL` and `SHOOT` queue only `CREATE_FLY` to peers (never a targeting echo), without replacing `DAMAGE_INFO`, `TARGET`, or `DEAD`,
-- an accepted same-selected-target client `ADD_FLY_TARGETING` emits exactly one owner `GC ADD_FLY_TARGETING` before one `GC CREATE_FLY` and queues the same ordered pair to live peers seeing both actors, or only the fly to target-only live peers; unmatched or unsupported `ADD_FLY_TARGETING`, other `USE_SKILL` vnums, other `SHOOT` types, and non-lethal or rejected `ATTACK` stay fail-closed for fly emission,
-- one accepted selected-target normal killing hit after an accepted `FLY_TARGETING` intent emits one owner `CREATE_FLY` after its death/clear/damage prefix and before owned reward and queues one matching fly after the existing death/damage prefix to each currently visible live peer; non-lethal, unarmed, ADD-only and rejected hits emit no killing-hit fly,
+- an accepted same-selected-target client `ADD_FLY_TARGETING` emits exactly one owner `GC ADD_FLY_TARGETING` before one `GC CREATE_FLY` and queues the same ordered pair to live peers seeing both actors, or only the fly to target-only live peers; unmatched or unsupported `ADD_FLY_TARGETING`, other `USE_SKILL` vnums, other `SHOOT` types, and unarmed or rejected `ATTACK` stay fail-closed for fly emission,
+- one accepted selected-target normal killing hit after an accepted `FLY_TARGETING` intent emits one owner `CREATE_FLY` after its death/clear/damage prefix and before owned reward and queues one matching fly after the existing death/damage prefix to each currently visible live peer; one accepted selected-target non-lethal normal hit that consumes an armed intent emits exactly one owner `CREATE_FLY` after its `TARGET`/`DAMAGE_INFO` result frames and queues one matching fly after the existing `DAMAGE_INFO` to each currently visible live peer, with zero-HP, out-of-visibility, unarmed, ADD-only, changed-selection, already-consumed, rejected and cadence-denied cases emitting none and a killing hit never gaining a second fly,
 - later ranged/projectile/skill slices can start from this tested packet shape and the selected-target rule instead of re-discovering them.
