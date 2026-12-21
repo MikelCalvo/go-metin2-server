@@ -44,14 +44,15 @@ Persistence unit tests should prove both accepted round trips and fail-closed re
 
 Unit tests should be fast and deterministic.
 
-Durable JSON stores keep their real `fsync` coverage in their own package tests
-(`internal/accountstore`, `internal/loginticket`, `internal/itemstore`,
-`internal/staticstore`, and `internal/interactionstore`). The high-volume
-`internal/minimal` runtime harnesses intentionally disable those package-level
-durable sync calls in `TestMain`; those tests assert protocol/runtime behavior,
-not crash-survival of hundreds of temporary snapshots. This keeps the required
-bounded suite stable on FreeBSD/ZFS while preserving explicit durability tests at
-the store boundary.
+The high-volume `internal/minimal` runtime harness disables package-level durable
+sync for account, cube recipe, interaction, item, login ticket, quest state, and
+static stores in `TestMain`, restoring each setting after `m.Run`. These tests
+assert protocol/runtime behavior, not crash survival of temporary snapshots. This
+test-only setting does not change production durability. Store package tests run
+in separate test processes and retain their own durability coverage, including
+`internal/cubestore`; individual store tests may disable sync when durability is
+not under test. The complete integration suite, vet, independent review, and
+public CI on the exact published head remain required.
 
 ## 3. End-to-end socket tests
 
