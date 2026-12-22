@@ -19,6 +19,7 @@ import (
 	loginproto "github.com/MikelCalvo/go-metin2-server/internal/proto/login"
 	shopproto "github.com/MikelCalvo/go-metin2-server/internal/proto/shop"
 	worldproto "github.com/MikelCalvo/go-metin2-server/internal/proto/world"
+	"github.com/MikelCalvo/go-metin2-server/internal/queststate"
 	"github.com/MikelCalvo/go-metin2-server/internal/service"
 	"github.com/MikelCalvo/go-metin2-server/internal/worldruntime"
 )
@@ -259,6 +260,250 @@ func TestPVEJourney(t *testing.T) {
 	pveJourneyActor(t, reopened, "QAPveVerticalMob")
 	// The reused ticket's roster predates the kill, so the new runtime must
 	// read the updated account file for the progress to appear.
+	assertReentry("reconstructed runtime", reopened)
+}
+
+func TestPVEJourneyLootUseTurnIn(t *testing.T) {
+	const (
+		initialGold = 40
+		initialEXP  = 40
+		killGold    = 60
+		killEXP     = 75
+		turnInGold  = 100 - 25
+		turnInEXP   = 50 - 10
+		buyPrice    = 50
+		finalEXP    = initialEXP + killEXP + turnInEXP
+		potionVnum  = 27001
+		swordVnum   = 11200
+	)
+	root := t.TempDir()
+	path := func(store string) string { return filepath.Join(root, store, "snapshot.json") }
+	cfg := config.Service{
+		PprofAddr:             "127.0.0.1:6060",
+		LegacyAddr:            "127.0.0.1:13000",
+		PublicAddr:            "127.0.0.1",
+		LoginTicketStoreDir:   filepath.Join(root, "tickets"),
+		AccountStoreDir:       filepath.Join(root, "accounts"),
+		StaticActorStorePath:  path("actors"),
+		InteractionStorePath:  path("interactions"),
+		ItemTemplateStorePath: path("templates"),
+		QuestStateStorePath:   path("quests"),
+		GroundItemStorePath:   path("ground"),
+		SafeboxStorePath:      path("safebox"),
+		CubeRecipeStorePath:   path("cube"),
+	}
+	accounts := accountstore.NewFileStore(cfg.AccountStoreDir)
+	ground := worldruntime.NewGroundItemFileStore(cfg.GroundItemStorePath)
+	hero := peerVisibilityCharacter("PVEJourney", 0x01030160, 0x02040160, 469500, 964200, 0, 101, 201)
+	hero.Gold = initialGold
+	hero.Points[bootstrapExperiencePointType] = initialEXP
+	if err := accounts.Save(accountstore.Account{Login: StubLogin, Empire: hero.Empire, Characters: []loginticket.Character{hero}}); err != nil {
+		t.Fatalf("seed character: %v", err)
+	}
+
+	now := time.Now().UTC()
+	newRuntime := func(stage string) *gameRuntime {
+		t.Helper()
+		runtime, err := NewGameRuntime(cfg)
+		if err != nil {
+			t.Fatalf("%s: construct runtime from fixture stores: %v", stage, err)
+		}
+		runtime.now = func() time.Time { return now }
+		runtime.sharedWorld.now = runtime.now
+		return runtime
+	}
+	runtime := newRuntime("initial")
+	bundle := loadBootstrapPveVerticalAuthoringBundle(t)
+	const profile = "qa_pve_vertical_practice_mob"
+	profileWasRegistered := worldruntime.ValidStaticActorCombatProfile(profile)
+	if !profileWasRegistered {
+		t.Cleanup(func() { worldruntime.UnregisterStaticActorCombatProfileForTest(profile) })
+	}
+	if _, err := runtime.ImportContentBundle(bundle); err != nil {
+		t.Fatalf("import authored PvE bundle: %v", err)
+	}
+	guideVID := pveJourneyActor(t, runtime, "QuestGuide")
+	mobVID := pveJourneyActor(t, runtime, "QAPveVerticalMob")
+	hunterVID := pveJourneyActor(t, runtime, "QuestHunter")
+	merchantVID := pveJourneyActor(t, runtime, "Merchant")
+	authFactory, err := NewAuthSessionFactoryWithValidatedConfig(cfg)
+	if err != nil {
+		t.Fatalf("construct auth factory: %v", err)
+	}
+	key := pveJourneyAuth(t, authFactory)
+	flow, entry, closeFlow := pveJourneyEnter(t, runtime, key, hero, initialEXP, "first login")
+	visible := false
+	for _, add := range pveJourneyDecode(t, entry, worldproto.DecodeCharacterAdd) {
+		if add.VID == mobVID && add.RaceNum == 20350 {
+			visible = true
+		}
+	}
+	if !visible {
+		t.Fatalf("expected authored practice mob %d (race 20350) in entry frames", mobVID)
+	}
+	pveJourneyBalance(t, runtime, hero, initialGold, initialEXP, "initial entry")
+	interact := func(vid uint32) []byte {
+		return interactproto.EncodeRequest(interactproto.RequestPacket{TargetVID: vid})
+	}
+	pveJourneyChat(t, "guide unlock", pveJourneySend(t, flow, "guide unlock", interact(guideVID)), "Quest updated: first_steps.met_guide = 1.")
+
+	target := pveJourneyOne(t, "select practice mob", pveJourneySend(t, flow, "target mob", combatproto.EncodeClientTarget(combatproto.ClientTargetPacket{TargetVID: mobVID})), combatproto.DecodeServerTarget)
+	if target.TargetVID != mobVID || target.HPPercent != 100 {
+		t.Fatalf("expected to target full-health mob %d, got %+v", mobVID, target)
+	}
+	drainAcceptedTargetCreateNewIfQueued(t, flow)
+	attack := combatproto.EncodeClientAttack(combatproto.ClientAttackPacket{AttackType: combatproto.ClientAttackTypeNormal, TargetVID: mobVID})
+	for hit, hp := range []uint8{75, 50, 25} {
+		stage := fmt.Sprintf("nonlethal hit %d", hit+1)
+		out := pveJourneySend(t, flow, stage, attack)
+		refresh := pveJourneyOne(t, stage, out, combatproto.DecodeServerTarget)
+		if refresh.TargetVID != mobVID || refresh.HPPercent != hp {
+			t.Fatalf("%s: expected mob %d at %d%% HP, got %+v", stage, mobVID, hp, refresh)
+		}
+		pveJourneyBalance(t, runtime, hero, initialGold, initialEXP, stage)
+		now = now.Add(bootstrapNormalAttackCadenceWindow)
+	}
+	kill := pveJourneySend(t, flow, "killing hit", attack)
+	rewards := stripKillingHitDeathPrefix(t, kill, mobVID, 5, "journey killing hit")
+	pveJourneyPoint(t, "kill EXP", rewards, hero.VID, bootstrapExperiencePointType, killEXP, initialEXP+killEXP)
+	pveJourneyPoint(t, "kill gold", rewards, hero.VID, bootstrapGoldPointType, killGold, initialGold+killGold)
+	pveJourneyChat(t, "kill credit", rewards, "Quest updated: first_steps.killed_qa_mob = 1.")
+	drop := pveJourneyOne(t, "kill ground drop", rewards, itemproto.DecodeGroundAdd)
+	owner := pveJourneyOne(t, "kill drop ownership", rewards, itemproto.DecodeOwnership)
+	if drop.VID == 0 || drop.Vnum != potionVnum || drop.X != hero.X || drop.Y != hero.Y || owner.VID != drop.VID || owner.OwnerName != hero.Name {
+		t.Fatalf("expected one owned potion drop at character position, got drop=%+v owner=%+v", drop, owner)
+	}
+	now = now.Add(bootstrapNormalAttackCadenceWindow)
+	if out := pveJourneySend(t, flow, "retry attack before respawn", attack); len(out) != 0 {
+		t.Fatalf("attack on the dead mob emitted %d frames", len(out))
+	}
+	pveJourneyBalance(t, runtime, hero, initialGold+killGold, initialEXP+killEXP, "killed mob and repeated attack")
+	pending, err := ground.Load()
+	if err != nil || len(pending.GroundItems) != 1 {
+		t.Fatalf("expected exactly one persisted drop after retry, got %d err=%v", len(pending.GroundItems), err)
+	}
+	row := pending.GroundItems[0]
+	if row.VID != drop.VID || row.Vnum != potionVnum || row.ItemID == 0 || row.ItemCount == nil || *row.ItemCount != 1 || row.OwnerLogin != StubLogin || row.OwnerCharacterID != hero.ID {
+		t.Fatalf("unexpected persisted kill drop: %+v", row)
+	}
+	pickupPveVerticalAuthoredDrop(t, flow, drop.VID, "journey")
+	pveJourneyNoGround(t, runtime, ground, "pickup")
+	carried, ok := runtime.InventorySnapshot(hero.Name)
+	if !ok || len(carried.Inventory) != 1 || carried.Inventory[0].ID != row.ItemID || carried.Inventory[0].Vnum != potionVnum || carried.Inventory[0].Count != 1 {
+		t.Fatalf("expected to carry exactly the picked-up potion, got %+v", carried)
+	}
+
+	// Three authored retaliations each subtract two from the seeded 750 points.
+	beforeUse, ok := runtime.PointsSnapshot(hero.Name)
+	if !ok || beforeUse.Points[bootstrapPlayerPointValueIndex] != 744 {
+		t.Fatalf("before potion: expected 744 points, got %+v present=%v", beforeUse, ok)
+	}
+	use := pveJourneySend(t, flow, "use looted potion", itemproto.EncodeClientUse(itemproto.ClientUsePacket{Position: itemproto.InventoryPosition(0)}))
+	pveJourneyPoint(t, "potion point", use, hero.VID, bootstrapPlayerPointType, 50, 794)
+	deleted := pveJourneyOne(t, "used potion delete", use, itemproto.DecodeDel)
+	if deleted.Position != itemproto.InventoryPosition(0) {
+		t.Fatalf("unexpected used potion position: %+v", deleted)
+	}
+
+	assertState := func(stage string, world *gameRuntime, gold uint64, exp int32, credit bool, swordID uint64) {
+		t.Helper()
+		pveJourneyBalance(t, world, hero, gold, exp, stage)
+		pveJourneyNoGround(t, world, ground, stage)
+		points, ok := world.PointsSnapshot(hero.Name)
+		if !ok || points.Points[bootstrapPlayerPointValueIndex] != 794 {
+			t.Fatalf("%s: expected live potion point 794: %+v present=%v", stage, points, ok)
+		}
+		inv, ok := world.InventorySnapshot(hero.Name)
+		if !ok || (swordID == 0 && len(inv.Inventory) != 0) || (swordID != 0 && (len(inv.Inventory) != 1 || inv.Inventory[0].ID != swordID || inv.Inventory[0].Vnum != swordVnum || inv.Inventory[0].Count != 1)) {
+			t.Fatalf("%s: unexpected live inventory: %+v present=%v", stage, inv, ok)
+		}
+		flag, present, err := world.QuestStateFlag(hero.Name, "quest:first_steps", "killed_qa_mob")
+		if err != nil || present != credit || (credit && flag.Value != 1) {
+			t.Fatalf("%s: kill credit=%+v present=%v err=%v", stage, flag, present, err)
+		}
+		guide, present, err := world.QuestStateFlag(hero.Name, "quest:first_steps", "met_guide")
+		if err != nil || !present || guide.Value != 1 {
+			t.Fatalf("%s: guide=%+v present=%v err=%v", stage, guide, present, err)
+		}
+		stored, err := accountstore.NewFileStore(cfg.AccountStoreDir).Load(StubLogin)
+		if err != nil || len(stored.Characters) != 1 {
+			t.Fatalf("%s: account load: %+v err=%v", stage, stored, err)
+		}
+		ch := stored.Characters[0]
+		if ch.Gold != gold || ch.Points[bootstrapExperiencePointType] != exp || ch.Points[bootstrapPlayerPointValueIndex] != 794 || (swordID == 0 && len(ch.Inventory) != 0) || (swordID != 0 && (len(ch.Inventory) != 1 || ch.Inventory[0].ID != swordID || ch.Inventory[0].Vnum != swordVnum || ch.Inventory[0].Count != 1)) || len(ch.Equipment) != 0 {
+			t.Fatalf("%s: unexpected file-backed character: %+v", stage, ch)
+		}
+		flags, err := queststate.NewFileStore(cfg.QuestStateStorePath).Load()
+		if err != nil {
+			t.Fatalf("%s: quest file: %v", stage, err)
+		}
+		var haveGuide, haveCredit bool
+		for _, f := range flags.Flags {
+			if f.Character == hero.Name && f.QuestRef == "quest:first_steps" {
+				if f.Name == "met_guide" && f.Value == 1 {
+					haveGuide = true
+				}
+				if f.Name == "killed_qa_mob" {
+					if f.Value != 1 {
+						t.Fatalf("%s: unexpected file credit %+v", stage, f)
+					}
+					haveCredit = true
+				}
+			}
+		}
+		if !haveGuide || haveCredit != credit {
+			t.Fatalf("%s: quest file flags %+v", stage, flags)
+		}
+	}
+	assertState("potion used", runtime, initialGold+killGold, initialEXP+killEXP, true, 0)
+	refusal := pveJourneySend(t, flow, "hunter without potion", interact(hunterVID))
+	pveJourneyChat(t, "hunter without potion", refusal, questFlagInsufficientMaterialsInfoMessage)
+	if len(refusal) != 1 {
+		t.Fatalf("missing potion refusal emitted %d frames", len(refusal))
+	}
+	assertState("refusal", runtime, initialGold+killGold, initialEXP+killEXP, true, 0)
+
+	shop := pveJourneyOne(t, "merchant", pveJourneySend(t, flow, "merchant", interact(merchantVID)), shopproto.DecodeServerStart)
+	if shop.OwnerVID != merchantVID || shop.Items[0].Vnum != potionVnum || shop.Items[0].Price != buyPrice || shop.Items[0].Count != 1 {
+		t.Fatalf("unexpected shop: %+v", shop)
+	}
+	buy := pveJourneySend(t, flow, "buy replacement", shopproto.EncodeClientBuy(shopproto.ClientBuyPacket{CatalogSlot: 0}))
+	pveJourneyItem(t, "buy replacement", buy, itemproto.InventoryPosition(0), potionVnum)
+	carried, ok = runtime.InventorySnapshot(hero.Name)
+	if !ok || len(carried.Inventory) != 1 || carried.Inventory[0].ID == row.ItemID || carried.Inventory[0].Vnum != potionVnum || carried.Inventory[0].Count != 1 {
+		t.Fatalf("replacement: %+v", carried)
+	}
+	pveJourneyOne(t, "close merchant", pveJourneySend(t, flow, "close merchant", shopproto.EncodeClientEnd()), func(in frame.Frame) (struct{}, error) { return struct{}{}, shopproto.DecodeServerEnd(in) })
+	now = now.Add(staticActorInteractionCooldown)
+	turnIn := pveJourneySend(t, flow, "turn in replacement", interact(hunterVID))
+	pveJourneyChat(t, "turn in replacement", turnIn, "Quest updated: first_steps.killed_qa_mob = 0.")
+	pveJourneyItem(t, "turn in sword", turnIn, itemproto.InventoryPosition(0), swordVnum)
+	carried, ok = runtime.InventorySnapshot(hero.Name)
+	if !ok || len(carried.Inventory) != 1 || carried.Inventory[0].ID == 0 || carried.Inventory[0].Vnum != swordVnum || carried.Inventory[0].Count != 1 {
+		t.Fatalf("turn-in inventory: %+v", carried)
+	}
+	swordID := carried.Inventory[0].ID
+	gold := uint64(initialGold + killGold - buyPrice + turnInGold)
+	assertState("completed", runtime, gold, finalEXP, false, swordID)
+	closeFlow()
+	assertReentry := func(stage string, world *gameRuntime) {
+		t.Helper()
+		session, boot, closeSession := pveJourneyEnter(t, world, key, hero, finalEXP, stage)
+		defer closeSession()
+		pveJourneyItem(t, stage+" sword", boot, itemproto.InventoryPosition(0), swordVnum)
+		assertState(stage, world, gold, finalEXP, false, swordID)
+		retry := pveJourneySend(t, session, stage+" retry", interact(pveJourneyActor(t, world, "QuestHunter")))
+		pveJourneyChat(t, stage+" retry", retry, questFlagInsufficientMaterialsInfoMessage)
+		if len(retry) != 1 {
+			t.Fatalf("%s: retry emitted %d frames", stage, len(retry))
+		}
+		assertState(stage+" after retry", world, gold, finalEXP, false, swordID)
+	}
+	assertReentry("reconnect", runtime)
+	if !profileWasRegistered {
+		worldruntime.UnregisterStaticActorCombatProfileForTest(profile)
+	}
+	reopened := newRuntime("reconstruction")
 	assertReentry("reconstructed runtime", reopened)
 }
 
