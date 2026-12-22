@@ -35,7 +35,7 @@ An independent, clean-room Metin2 server emulator written in Go, targeting **TMP
 | :--- | :--- | :--- |
 | **01 · Open the gates** | ✅ Foundation in place | Secure connection, login, character selection, and world entry. |
 | **02 · Share the world** | 🟡 Integrated, still growing | Supported visibility, movement, chat, and map flows have automated coverage; client validation remains pending. |
-| **03 · Complete the PvE loop** | 🟡 Current focus | One authored journey now passes an in-process automated test; widening it and validating it with a real client are still ahead. |
+| **03 · Complete the PvE loop** | 🟡 Current focus | An authored journey and a potion-use variant have in-process automated coverage; broader cases and real-client validation are still ahead. |
 | **04 · Expand the adventure** | ◇ Ahead | Richer quests, skills, social systems, and broader gameplay compatibility. |
 | **05 · Make it ready to host** | ◇ Ahead | Production data storage, operations, releases, and wider compatibility testing. |
 
@@ -56,7 +56,7 @@ These are **limited pre-alpha implementations**, not claims of complete legacy p
 
 **Still ahead:** a full quest scripting system, skills and broader combat rules, complete party/guild systems, production database-backed gameplay, and large-scale server operation.
 
-Automated tests cover supported components and that one journey. They do not establish full client compatibility, real network or encrypted-transport behavior, crash durability, or broader PvE parity. Real-client QA remains pending and is deferred during development.
+Automated tests cover supported components and the authored journey and variant. They do not establish full client compatibility, real network or encrypted-transport behavior, crash durability, or broader PvE parity. Real-client QA remains pending and is deferred during development.
 
 ### What we're working toward next
 

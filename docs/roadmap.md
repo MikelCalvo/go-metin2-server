@@ -10,11 +10,11 @@ A real client can reliably log in, select a character, enter a shared map, encou
 
 Supported shared-world, combat, reward, inventory, NPC, and file-backed recovery components exist with focused automated coverage. One automated characterization, `TestPVEJourney`, now follows a single authored character through login ticket, world entry, a mob kill with EXP/gold and loot pickup, quest turn-in, equipment, merchant buy/sell, reconnect, and reload from the same files in a newly constructed runtime ([details](qa/automated-pve-journey.md)). It guards that one path; it is not combat or content parity, and it is not a real-client result.
 
-The next step is to widen that checkpoint carefully with supported variants and failure/restart cases, each backed by tests. Channel ownership and optional merchant stock are process-local; they do not imply cross-process routing or durable stock.
+A second automated variant uses the dropped potion, verifies the quest refuses a turn-in without it, then buys a replacement and checks a single reward through reconnect and in-process reconstruction ([details](qa/automated-pve-journey.md)). More variants and failure/restart cases remain ahead. Channel ownership and optional merchant stock are process-local; they do not imply cross-process routing or durable stock.
 
 ## What each kind of evidence means
 
-- **Automated and integrated:** component tests plus the journey above. They send decoded frames to production handlers and file stores with controlled combat time.
+- **Automated and integrated:** component tests plus the journey and variant above. The journey tests send decoded frames to production handlers and file stores with controlled combat time.
 - **Not yet exercised:** TCP or encrypted transport, daemon crash or power-loss durability, and production database-backed gameplay.
 - **Real client:** pending and deferred during development. The [smoke run](qa/smoke.md) is the template for a later recorded run. The project remains pre-alpha.
 
