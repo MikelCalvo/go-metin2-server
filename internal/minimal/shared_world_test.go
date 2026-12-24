@@ -24015,6 +24015,131 @@ func TestSharedWorldStaticActorDeathRewardPrefersAuthoredDescriptorOverRegistere
 	}
 }
 
+// Scalar kill reward boundary contract: both nonzero balances may reach the point
+// carrier maximum together. If either reward exceeds it by one, neither scalar
+// changes or emits; the accepted death and independent valid drop remain observable.
+// Verify frames, live snapshots and the file-backed account through actual attacks.
+func TestGameRuntimeKillRewardScalarAtomicityAtCarrierBoundary(t *testing.T) {
+	const max = 1<<31 - 1
+	const rewardVnum uint32 = 27001
+	for _, tc := range []struct {
+		name       string
+		exp, gold  uint64
+		wantReward bool
+	}{
+		{"both_exact_maximum", 10, 20, true},
+		{"experience_overflow_by_one", 11, 20, false},
+		{"gold_overflow_by_one", 10, 21, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			tickets := loginticket.NewFileStore(t.TempDir())
+			killer := peerVisibilityCharacter("AtomicKiller", 0x01030116, 0x02040116, 1100, 2100, 0, 101, 201)
+			killer.Points[bootstrapExperiencePointType] = max - 10
+			killer.Gold = max - 20
+			const login = "atomic-killer"
+			issuePeerTicket(t, tickets, login, 0x16161616, killer)
+			accounts := accountstore.NewFileStore(t.TempDir())
+			if err := accounts.Save(accountstore.Account{Login: login, Empire: killer.Empire, Characters: []loginticket.Character{killer}}); err != nil {
+				t.Fatalf("seed account: %v", err)
+			}
+			currentTime := time.Unix(1_700_000_416, 0)
+			runtime, err := newGameRuntimeWithAccountStore(config.Service{LegacyAddr: ":13000", PublicAddr: "127.0.0.1"}, tickets, accounts)
+			if err != nil {
+				t.Fatalf("new runtime: %v", err)
+			}
+			runtime.now = func() time.Time { return currentTime }
+			const targetVID uint32 = 0x01050216
+			if _, ok := runtime.sharedWorld.registerStaticActor(uint64(targetVID), "AtomicMob", bootstrapMapIndex, 1200, 2200, 20350, "", "", worldruntime.StaticActorCombatKindTrainingDummy, "practice.atomic_reward_mob", worldruntime.StaticActorDeathReward{}); !ok {
+				t.Fatal("register mob")
+			}
+			if !runtime.sharedWorld.overrideStaticActorDeathReward(uint64(targetVID), worldruntime.StaticActorDeathReward{Experience: tc.exp, Gold: tc.gold, DropVnums: []uint32{rewardVnum}}) {
+				t.Fatal("override reward")
+			}
+			flow, _ := enterGameWithLoginTicket(t, runtime.SessionFactory(), login, 0x16161616)
+			defer closeSessionFlow(t, flow)
+			if out, err := flow.HandleClientFrame(decodeSingleFrame(t, combatproto.EncodeClientTarget(combatproto.ClientTargetPacket{TargetVID: targetVID}))); err != nil || len(out) != 1 {
+				t.Fatalf("select target: frames=%d err=%v", len(out), err)
+			}
+			drainAcceptedTargetCreateNewIfQueued(t, flow)
+			var out [][]byte
+			for hit := 1; hit <= int(worldruntime.TrainingDummyBootstrapMaxHP); hit++ {
+				if hit > 1 {
+					currentTime = currentTime.Add(bootstrapNormalAttackCadenceWindow)
+				}
+				out, err = flow.HandleClientFrame(decodeSingleFrame(t, combatproto.EncodeClientAttack(combatproto.ClientAttackPacket{AttackType: combatproto.ClientAttackTypeNormal, TargetVID: targetVID})))
+				if err != nil {
+					t.Fatalf("attack %d: %v", hit, err)
+				}
+			}
+			wantCount := 5
+			if tc.wantReward {
+				wantCount = 7
+			}
+			if len(out) != wantCount {
+				t.Fatalf("killing frames: got %d want %d", len(out), wantCount)
+			}
+			dead, err := worldproto.DecodeDead(decodeSingleFrame(t, out[0]))
+			if err != nil || dead.VID != targetVID {
+				t.Fatalf("dead: %+v err=%v", dead, err)
+			}
+			mob, ok := runtime.StaticActor(uint64(targetVID))
+			if !ok || !mob.Dead {
+				t.Fatalf("mob death was not retained: %+v ok=%v", mob, ok)
+			}
+			clear, err := combatproto.DecodeServerTarget(decodeSingleFrame(t, out[1]))
+			if err != nil || clear.TargetVID != 0 || clear.HPPercent != 0 {
+				t.Fatalf("clear: %+v err=%v", clear, err)
+			}
+			if _, err := combatproto.DecodeServerDamageInfo(decodeSingleFrame(t, out[2])); err != nil {
+				t.Fatalf("damage: %v", err)
+			}
+			wantExp, wantGold := int32(max-10), uint64(max-20)
+			groundIndex := 3
+			if tc.wantReward {
+				wantExp, wantGold = max, max
+				for i, point := range []struct {
+					kind   uint8
+					amount int32
+				}{{bootstrapExperiencePointType, 10}, {bootstrapGoldPointType, 20}} {
+					change, err := worldproto.DecodePlayerPointChange(decodeSingleFrame(t, out[3+i]))
+					if err != nil || change.Type != point.kind || change.Amount != point.amount || change.Value != max {
+						t.Fatalf("point change: %+v err=%v", change, err)
+					}
+				}
+				groundIndex = 5
+			}
+			ground, err := itemproto.DecodeGroundAdd(decodeSingleFrame(t, out[groundIndex]))
+			expectedVID := bootstrapRewardGroundItemVID(killer, rewardVnum, 0)
+			if err != nil || ground.VID != expectedVID || ground.Vnum != rewardVnum || ground.X != killer.X || ground.Y != killer.Y {
+				t.Fatalf("ground: %+v err=%v", ground, err)
+			}
+			ownership, err := itemproto.DecodeOwnership(decodeSingleFrame(t, out[groundIndex+1]))
+			if err != nil || ownership.VID != expectedVID || ownership.OwnerName != killer.Name || !runtime.sharedWorld.GroundItemExists(expectedVID) {
+				t.Fatalf("ownership/registration: %+v err=%v", ownership, err)
+			}
+			points, ok := runtime.PointsSnapshot(killer.Name)
+			if !ok || points.Points[bootstrapExperiencePointType] != wantExp {
+				t.Fatalf("live exp: %+v ok=%v", points, ok)
+			}
+			currency, ok := runtime.CurrencySnapshot(killer.Name)
+			if !ok || currency.Gold != wantGold {
+				t.Fatalf("live gold: %+v ok=%v", currency, ok)
+			}
+			player, ok := runtime.sharedWorld.entities.PlayerByName(killer.Name)
+			if !ok || player.Character.Points[bootstrapExperiencePointType] != wantExp || player.Character.Gold != wantGold {
+				t.Fatalf("world player: %+v ok=%v", player, ok)
+			}
+			account, err := accounts.Load(login)
+			if err != nil || len(account.Characters) != 1 {
+				t.Fatalf("load account: %+v err=%v", account, err)
+			}
+			if account.Characters[0].Points[bootstrapExperiencePointType] != wantExp || account.Characters[0].Gold != wantGold {
+				t.Fatalf("persisted scalars: %+v", account.Characters[0])
+			}
+		})
+	}
+}
+
 func TestGameRuntimeCombinedScalarAndDropRewardEmitsAllRewards(t *testing.T) {
 	store := loginticket.NewFileStore(t.TempDir())
 	actor := worldruntime.StaticEntity{
