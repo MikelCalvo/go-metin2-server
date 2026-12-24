@@ -21,6 +21,17 @@ import (
 	"github.com/MikelCalvo/go-metin2-server/internal/worldruntime"
 )
 
+// recordingKillQuestStore records attempts while preserving the real store behavior.
+type recordingKillQuestStore struct {
+	*queststate.MemoryStore
+	transitions []queststate.Transition
+}
+
+func (s *recordingKillQuestStore) ApplyTransition(transition queststate.Transition) (queststate.TransitionApplyResult, error) {
+	s.transitions = append(s.transitions, transition)
+	return s.MemoryStore.ApplyTransition(transition)
+}
+
 // metGuideQuestFlagWriterDefinition is a minimal in-bundle writer for fixtures that
 // gate on quest:first_steps.met_guide. Bundle canonicalization requires every
 // service / kill-quest require gate to have a matching quest_flag or kill-quest
@@ -308,6 +319,7 @@ func TestHandleAttackKillAppliesQuestFlagCreditAfterDeathReward(t *testing.T) {
 	if err := accounts.Save(accountstore.Account{Login: "kill-quest-killer", Empire: killer.Empire, Characters: []loginticket.Character{killer}}); err != nil {
 		t.Fatalf("seed kill quest killer account: %v", err)
 	}
+	questStore := &recordingKillQuestStore{MemoryStore: queststate.NewMemoryStore()}
 	runtime, err := newGameRuntimeWithStoresAndTransferTriggersAndItemAndQuestStore(
 		config.Service{LegacyAddr: ":13000", PublicAddr: "127.0.0.1"},
 		ticketStore,
@@ -315,7 +327,7 @@ func TestHandleAttackKillAppliesQuestFlagCreditAfterDeathReward(t *testing.T) {
 		staticstore.NewMemoryStore(),
 		interactionstore.NewMemoryStore(),
 		itemcatalog.NewMemoryStore(),
-		queststate.NewMemoryStore(),
+		questStore,
 		nil,
 	)
 	if err != nil {
@@ -378,6 +390,10 @@ func TestHandleAttackKillAppliesQuestFlagCreditAfterDeathReward(t *testing.T) {
 	if err != nil || chat.Type != chatproto.ChatTypeInfo || chat.VID != 0 || chat.Empire != 0 || chat.Message != "Quest updated: first_steps.killed_qa_mob = 1." {
 		t.Fatalf("unexpected kill quest chat delivery: %+v err=%v", chat, err)
 	}
+	wantTransitions := []queststate.Transition{{Character: killer.Name, QuestRef: "quest:first_steps", Flag: "killed_qa_mob", From: 0, To: 1}}
+	if !reflect.DeepEqual(questStore.transitions, wantTransitions) {
+		t.Fatalf("unexpected kill quest transition attempts: got %#v, want %#v", questStore.transitions, wantTransitions)
+	}
 	loaded, err := runtime.questStateStore.Load()
 	if err != nil {
 		t.Fatalf("load quest-state after kill credit: %v", err)
@@ -401,7 +417,7 @@ func TestHandleAttackKillQuestCreditDoesNotAdvanceWhenDeathRewardAccountSaveFail
 		Empire:     killer.Empire,
 		Characters: []loginticket.Character{killer},
 	})
-	questStore := queststate.NewMemoryStore()
+	questStore := &recordingKillQuestStore{MemoryStore: queststate.NewMemoryStore()}
 	runtime, err := newGameRuntimeWithStoresAndTransferTriggersAndItemAndQuestStore(
 		config.Service{LegacyAddr: ":13000", PublicAddr: "127.0.0.1"},
 		ticketStore,
@@ -476,6 +492,9 @@ func TestHandleAttackKillQuestCreditDoesNotAdvanceWhenDeathRewardAccountSaveFail
 		if change, err := worldproto.DecodePlayerPointChange(decodeSingleFrame(t, raw)); err == nil && (change.Type == bootstrapExperiencePointType || change.Type == bootstrapGoldPointType) {
 			t.Fatalf("expected no scalar reward point change after account-save failure, got %+v at frame %d", change, index)
 		}
+	}
+	if len(questStore.transitions) != 0 {
+		t.Fatalf("expected no kill-quest transition attempts after scalar account-save failure, got %#v", questStore.transitions)
 	}
 	if loaded, err := questStore.Load(); err != nil {
 		t.Fatalf("load quest-state after kill reward account-save failure: %v", err)
