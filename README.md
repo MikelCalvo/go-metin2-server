@@ -56,7 +56,7 @@ These are **limited pre-alpha implementations**, not claims of complete legacy p
 
 **Still ahead:** a full quest scripting system, skills and broader combat rules, complete party/guild systems, production database-backed gameplay, and large-scale server operation.
 
-Automated tests cover supported components and the authored journey and variant. They do not establish full client compatibility, real network or encrypted-transport behavior, crash durability, or broader PvE parity. Real-client QA remains pending and is deferred during development.
+Automated tests cover supported components and the authored journey and variant. Separate component tests exercise selected flows over plain TCP; the journey itself uses decoded frames in-process. This does not establish full client compatibility, encrypted-transport behavior for the journey, crash durability, or broader PvE parity. Real-client QA remains pending and is deferred during development.
 
 ### What we're working toward next
 

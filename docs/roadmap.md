@@ -15,7 +15,8 @@ A second automated variant uses the dropped potion, verifies the quest refuses a
 ## What each kind of evidence means
 
 - **Automated and integrated:** component tests plus the journey and variant above. The journey tests send decoded frames to production handlers and file stores with controlled combat time.
-- **Not yet exercised:** TCP or encrypted transport, daemon crash or power-loss durability, and production database-backed gameplay.
+- **Transport boundary:** separate component tests exercise selected flows over plain TCP, including practice-mob rewards. The authored journey and variant use decoded frames in-process, not TCP or encrypted transport; they do not establish real-client compatibility.
+- **Still outside the journey evidence:** daemon crash or power-loss durability and production database-backed gameplay.
 - **Real client:** pending and deferred during development. The [smoke run](qa/smoke.md) is the template for a later recorded run. The project remains pre-alpha.
 
 ## Deliberately deferred parity
