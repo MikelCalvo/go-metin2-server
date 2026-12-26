@@ -10,7 +10,7 @@ A real client can reliably log in, select a character, enter a shared map, encou
 
 Supported shared-world, combat, reward, inventory, NPC, and file-backed recovery components exist with focused automated coverage. One automated characterization, `TestPVEJourney`, now follows a single authored character through login ticket, world entry, a mob kill with EXP/gold and loot pickup, quest turn-in, equipment, merchant buy/sell, reconnect, and reload from the same files in a newly constructed runtime ([details](qa/automated-pve-journey.md)). It guards that one path; it is not combat or content parity, and it is not a real-client result.
 
-A second automated variant uses the dropped potion, verifies the quest refuses a turn-in without it, then buys a replacement and checks a single reward through reconnect and in-process reconstruction ([details](qa/automated-pve-journey.md)). More variants and failure/restart cases remain ahead. Channel ownership and optional merchant stock are process-local; they do not imply cross-process routing or durable stock.
+A second automated variant uses the dropped potion, verifies the quest refuses a turn-in without it, then buys a replacement and checks a single reward through reconnect and in-process reconstruction ([details](qa/automated-pve-journey.md)). A separate in-process [failure test](../internal/minimal/pve_quest_turnin_save_retry_test.go) checks that an injected account-save failure leaves turn-in state unchanged, then a retry grants one reward and a repeat grants no more. Broader variants and failure/restart cases remain ahead. Channel ownership and optional merchant stock are process-local; they do not imply cross-process routing or durable stock.
 
 ## What each kind of evidence means
 
