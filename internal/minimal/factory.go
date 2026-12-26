@@ -7509,13 +7509,19 @@ func newGameRuntimeWithOptionalGroundSQL(cfg config.Service, store loginticket.S
 					if !hasTicket {
 						return worldentry.CreateResult{Accepted: false, FailureType: 0}
 					}
-					created, failureType, ok := createCharacterInTicket(&sessionTicket, packet, ticketEmpire(sessionTicket))
+					// Build the new roster on a copy: the session only adopts it
+					// once the account save succeeded, so a failed save leaves
+					// the slot empty and the session exactly as it was.
+					candidate := sessionTicket
+					candidate.Characters = cloneCharacters(sessionTicket.Characters)
+					created, failureType, ok := createCharacterInTicket(&candidate, packet, ticketEmpire(candidate))
 					if !ok {
 						return worldentry.CreateResult{Accepted: false, FailureType: failureType}
 					}
-					if !saveAccountSnapshot(accounts, sessionTicket.Login, sessionTicket.Empire, sessionTicket.Characters) {
+					if !saveAccountSnapshot(accounts, candidate.Login, candidate.Empire, candidate.Characters) {
 						return worldentry.CreateResult{Accepted: false, FailureType: 0}
 					}
+					sessionTicket.Characters = candidate.Characters
 					return worldentry.CreateResult{
 						Accepted: true,
 						Player:   ticketPlayerCreateSuccessPacket(created, packet.Index, advertisedAddr, advertisedPort),

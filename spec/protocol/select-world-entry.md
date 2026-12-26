@@ -69,6 +69,11 @@ The current project-owned selection/world-entry flow is:
 15. the server transitions to `GAME`
 16. the server emits the current loading-to-game bootstrap burst defined in `loading-to-game-bootstrap-burst.md`
 
+Character creation is all-or-nothing:
+- a create rejected by validation (occupied slot, duplicate name, invalid race) keeps its own `PLAYER_CREATE_FAILURE` type (`1` for a duplicate name, `0` otherwise) and writes nothing
+- a create that passes validation but whose account save fails answers `PLAYER_CREATE_FAILURE` type `0`, leaves the slot empty (id `0`) in the durable account and leaves the session roster unchanged
+- after such a save failure `CHARACTER_SELECT` of that slot is rejected, the next save never persists the failed character, and repeating the same `CHARACTER_CREATE` once the store works succeeds with the same name, the same slot and the next free character id
+
 This slice keeps the bootstrap minimal on purpose:
 - no item stream is required yet
 - no quickslot stream is required yet
