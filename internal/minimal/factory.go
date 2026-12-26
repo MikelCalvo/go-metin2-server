@@ -7519,10 +7519,26 @@ func newGameRuntimeWithOptionalGroundSQL(cfg config.Service, store loginticket.S
 					// the save are one step for the whole runtime, so two
 					// sessions can neither claim the same free name nor be
 					// given the same id or vid.
+					//
+					// The roster the session loaded at login can be stale: a
+					// second session of the same account may have created a
+					// character since. The create therefore starts from the
+					// account as it is stored now, under the same lock, and
+					// the session adopts that roster only after the save.
 					runtime.characterCreateMu.Lock()
 					defer runtime.characterCreateMu.Unlock()
 					candidate := sessionTicket
 					candidate.Characters = cloneCharacters(sessionTicket.Characters)
+					if accounts != nil {
+						current, ok := loadCurrentAccountForCharacterCreate(accounts, sessionTicket.Login)
+						if !ok {
+							return worldentry.CreateResult{Accepted: false, FailureType: 0}
+						}
+						candidate.Characters = current.Characters
+						if current.Empire != 0 {
+							candidate.Empire = current.Empire
+						}
+					}
 					otherAccounts, listable, listed := listAccountsForCharacterCreate(accounts)
 					var floor characterIdentityFloor
 					if listable && listed {
@@ -7544,6 +7560,7 @@ func newGameRuntimeWithOptionalGroundSQL(cfg config.Service, store loginticket.S
 						return worldentry.CreateResult{Accepted: false, FailureType: 0}
 					}
 					sessionTicket.Characters = candidate.Characters
+					sessionTicket.Empire = candidate.Empire
 					return worldentry.CreateResult{
 						Accepted: true,
 						Player:   ticketPlayerCreateSuccessPacket(created, packet.Index, advertisedAddr, advertisedPort),
@@ -15327,6 +15344,24 @@ func listAccountsForCharacterCreate(store accountstore.Store) (accounts []accoun
 		return nil, true, false
 	}
 	return accounts, true, true
+}
+
+// loadCurrentAccountForCharacterCreate reads the account of login as it is
+// stored now, without writing anything. A CHARACTER_CREATE starts from this
+// roster, not from the one a session loaded at login, because another session
+// of the same account may have changed it since. An account that cannot be
+// loaded, or that is assigned to another channel, proves nothing about its free
+// slots and names: the caller must refuse the create.
+func loadCurrentAccountForCharacterCreate(store accountstore.Store, login string) (accountstore.Account, bool) {
+	account, err := store.Load(login)
+	if err != nil {
+		return accountstore.Account{}, false
+	}
+	if !account.MatchesLocalChannel(accountstore.DefaultLocalChannelID) {
+		return accountstore.Account{}, false
+	}
+	account.Characters = cloneCharacters(account.Characters)
+	return account, true
 }
 
 // highestCharacterIdentity returns the highest character id and vid held by any
