@@ -310,9 +310,9 @@ func TestCharacterCreateNameIsUniqueAcrossAccounts(t *testing.T) {
 		if first := f.durable(uniqueNameFirstLogin); !reflect.DeepEqual(first, firstBefore) {
 			t.Errorf("creating in the second account changed the first account:\nbefore: %+v\n after: %+v", firstBefore, first)
 		}
-		// No roster export check here on purpose: character ids are allocated
-		// per account, so the new character and MkmkWar both hold id 1. That
-		// is a separate id-allocation contract, not the name rule under test.
+		// Ids and vids are unique across accounts, so the new character does
+		// not share id 1 with MkmkWar and the roster still exports.
+		f.requireRosterExports("free name created in the second account")
 	})
 
 	t.Run("duplicate_name_inside_the_same_account_still_answers_type_1", func(t *testing.T) {

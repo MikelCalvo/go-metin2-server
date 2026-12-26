@@ -94,7 +94,7 @@ The current server-owned behavior is:
 
 A successful delete also removes the durable per-character state that the deleted character owned, so a character created later in the same slot never inherits it. This is a server-side persistence rule only: no packet layout, header or length changes.
 
-Character ids are allocated from the slots of the account alone, so a slot freed by a delete can hand out the same id again. Warehouse and mall rows are keyed by `login + character id`, and quest flags are keyed by character name. All three therefore have to be removed with the character.
+With an account store that can list accounts, character ids and vids are allocated above the highest ones held by existing characters across listed accounts; a deleted highest value may be handed out again. A store without listing falls back to the account roster and cannot guarantee uniqueness across accounts. Warehouse and mall rows are keyed by `login + character id`, and quest flags are keyed by character name. All three therefore have to be removed with the character.
 
 On a successful delete the server removes, for the deleted character only:
 - the durable warehouse row for `login + character id`: its cells, its password and its warehouse gold
@@ -109,7 +109,7 @@ Rules:
 - other slots of the account, other accounts and other character names keep their warehouse, mall and quest state untouched
 - a rejected delete (empty or unknown slot, empty private code) touches no durable state at all
 - a character created afterwards in the freed slot, with the same name or another one, starts with an empty warehouse, an empty mall and no quest flags, also after the stores are reloaded from their files
-- the freed slot may receive the same character id again; this slice does not change id allocation
+- the freed slot may be created again; when the deleted character held the highest id of the store, the next create may receive that id again, and this slice does not change the packets or the id allocation rule above
 
 ## Scope
 
