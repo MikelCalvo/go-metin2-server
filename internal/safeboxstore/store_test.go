@@ -596,3 +596,144 @@ func TestReplaceCharacterMoneyPreservesPasswordAndCells(t *testing.T) {
 		t.Fatalf("expected over-MaxInt32 money reject, got %v", err)
 	}
 }
+
+func TestRemoveCharacterDropsWholeRowAndLeavesOthers(t *testing.T) {
+	snapshot := Snapshot{}
+	var err error
+	for _, seed := range []struct {
+		login string
+		id    uint32
+		item  uint64
+		money int64
+		pw    string
+	}{
+		{"owner", 1, 10, 100, "pw1"},
+		{"owner", 3, 30, 300, "pw3"},
+		{"other", 3, 40, 400, "pw4"},
+	} {
+		snapshot, err = ReplaceCharacterCells(snapshot, seed.login, seed.id, map[uint8]inventory.ItemInstance{2: {ID: seed.item, Vnum: 27001, Count: 1, Slot: 2}})
+		if err != nil {
+			t.Fatalf("seed cells: %v", err)
+		}
+		if snapshot, err = ReplaceCharacterMoney(snapshot, seed.login, seed.id, seed.money); err != nil {
+			t.Fatalf("seed money: %v", err)
+		}
+		if snapshot, err = ReplaceCharacterPassword(snapshot, seed.login, seed.id, seed.pw); err != nil {
+			t.Fatalf("seed password: %v", err)
+		}
+	}
+
+	next, row, removed, err := RemoveCharacter(snapshot, " owner ", 3)
+	if err != nil || !removed {
+		t.Fatalf("remove owner/3: removed=%v err=%v", removed, err)
+	}
+	if row.Login != "owner" || row.CharacterID != 3 || row.Money != 300 || row.Password != "pw3" || len(row.Cells) != 1 || row.Cells[0].ID != 30 {
+		t.Fatalf("unexpected removed row: %+v", row)
+	}
+	if len(next.Characters) != 2 {
+		t.Fatalf("expected 2 remaining rows, got %+v", next.Characters)
+	}
+	if got := CharacterMoney(next, "owner", 3); got != 0 {
+		t.Fatalf("removed row still has money %d", got)
+	}
+	if got := CharacterPassword(next, "owner", 3); got != DefaultPassword {
+		t.Fatalf("removed row still has password %q", got)
+	}
+	if cells := CharacterCells(next, "owner", 3); len(cells) != 0 {
+		t.Fatalf("removed row still has cells %v", cells)
+	}
+	for _, keep := range []struct {
+		login string
+		id    uint32
+		money int64
+	}{{"owner", 1, 100}, {"other", 3, 400}} {
+		if got := CharacterMoney(next, keep.login, keep.id); got != keep.money {
+			t.Fatalf("%s/%d money = %d, want %d", keep.login, keep.id, got, keep.money)
+		}
+		if cells := CharacterCells(next, keep.login, keep.id); len(cells) != 1 {
+			t.Fatalf("%s/%d lost cells: %v", keep.login, keep.id, cells)
+		}
+	}
+	if len(snapshot.Characters) != 3 {
+		t.Fatalf("input snapshot was mutated: %+v", snapshot.Characters)
+	}
+}
+
+func TestRemoveCharacterIsNoopWhenRowMissingOrIdentityInvalid(t *testing.T) {
+	snapshot, err := ReplaceCharacterMoney(Snapshot{}, "owner", 1, 100)
+	if err != nil {
+		t.Fatalf("seed money: %v", err)
+	}
+	for _, tc := range []struct {
+		name  string
+		login string
+		id    uint32
+	}{
+		{"unknown_id", "owner", 2},
+		{"unknown_login", "nobody", 1},
+		{"zero_id", "owner", 0},
+		{"blank_login", "  ", 1},
+		{"invalid_login", "bad login", 1},
+	} {
+		next, row, removed, err := RemoveCharacter(snapshot, tc.login, tc.id)
+		if err != nil || removed {
+			t.Fatalf("%s: removed=%v err=%v", tc.name, removed, err)
+		}
+		if !reflect.DeepEqual(row, CharacterRow{}) {
+			t.Fatalf("%s: unexpected removed row %+v", tc.name, row)
+		}
+		if !reflect.DeepEqual(next, snapshot) {
+			t.Fatalf("%s: snapshot changed: %+v", tc.name, next)
+		}
+	}
+}
+
+func TestRemoveCharacterRejectsInvalidSnapshot(t *testing.T) {
+	invalid := Snapshot{Characters: []CharacterRow{{Login: "owner", CharacterID: 0}}}
+	if _, _, removed, err := RemoveCharacter(invalid, "owner", 1); !errors.Is(err, ErrInvalidSnapshot) || removed {
+		t.Fatalf("expected ErrInvalidSnapshot, got removed=%v err=%v", removed, err)
+	}
+}
+
+func TestPutCharacterRestoresRemovedRowExactly(t *testing.T) {
+	snapshot, err := ReplaceCharacterCells(Snapshot{}, "owner", 3, map[uint8]inventory.ItemInstance{4: {ID: 77, Vnum: 27001, Count: 3, Slot: 4}})
+	if err != nil {
+		t.Fatalf("seed cells: %v", err)
+	}
+	if snapshot, err = ReplaceCharacterMoney(snapshot, "owner", 3, 900); err != nil {
+		t.Fatalf("seed money: %v", err)
+	}
+	if snapshot, err = ReplaceCharacterPassword(snapshot, "owner", 3, "abc123"); err != nil {
+		t.Fatalf("seed password: %v", err)
+	}
+	other, err := ReplaceCharacterMoney(snapshot, "other", 1, 5)
+	if err != nil {
+		t.Fatalf("seed other: %v", err)
+	}
+
+	removedSnapshot, row, removed, err := RemoveCharacter(other, "owner", 3)
+	if err != nil || !removed {
+		t.Fatalf("remove: removed=%v err=%v", removed, err)
+	}
+	restored, err := PutCharacter(removedSnapshot, row)
+	if err != nil {
+		t.Fatalf("put: %v", err)
+	}
+	if !reflect.DeepEqual(restored, normalizeSnapshot(other)) {
+		t.Fatalf("restore differs from the original:\n got: %+v\nwant: %+v", restored, normalizeSnapshot(other))
+	}
+
+	replaced, err := PutCharacter(restored, CharacterRow{Login: "owner", CharacterID: 3, Money: 1})
+	if err != nil {
+		t.Fatalf("put replacing row: %v", err)
+	}
+	if CharacterMoney(replaced, "owner", 3) != 1 || len(CharacterCells(replaced, "owner", 3)) != 0 {
+		t.Fatalf("put did not replace the existing row: %+v", replaced)
+	}
+	if len(replaced.Characters) != 2 {
+		t.Fatalf("put duplicated a row: %+v", replaced.Characters)
+	}
+	if _, err := PutCharacter(restored, CharacterRow{Login: "owner", CharacterID: 0}); !errors.Is(err, ErrInvalidSnapshot) {
+		t.Fatalf("expected ErrInvalidSnapshot for id 0, got %v", err)
+	}
+}

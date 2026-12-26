@@ -229,6 +229,71 @@ func ApplyTransition(snapshot Snapshot, transition Transition) (Snapshot, Transi
 	return normalizeSnapshot(normalized), TransitionResult{Applied: true, CurrentValue: currentValue}
 }
 
+// RemoveCharacterFlags drops every flag owned by one exact character name and
+// returns the flags it removed in canonical order. The removed slice is empty
+// when the character owns none; the returned snapshot is then the normalized
+// input and callers should skip the write. Flags are keyed by character name
+// only, so matching is exact and case-sensitive. A name that can never own a
+// flag (see validCharacterName) is not an error: there is nothing to remove.
+// An invalid input snapshot fails closed with ErrInvalidSnapshot.
+func RemoveCharacterFlags(snapshot Snapshot, character string) (Snapshot, []Flag, error) {
+	character = strings.TrimSpace(character)
+	normalized := normalizeSnapshot(snapshot)
+	if err := validateSnapshot(normalized); err != nil {
+		return Snapshot{}, nil, err
+	}
+	if !validCharacterName(character) {
+		return normalized, nil, nil
+	}
+	kept := make([]Flag, 0, len(normalized.Flags))
+	removed := make([]Flag, 0)
+	for _, flag := range normalized.Flags {
+		if flag.Character == character {
+			removed = append(removed, flag)
+			continue
+		}
+		kept = append(kept, flag)
+	}
+	if len(removed) == 0 {
+		return normalized, nil, nil
+	}
+	return normalizeSnapshot(Snapshot{Flags: kept}), removed, nil
+}
+
+// PutFlags upserts the supplied flags, replacing any existing flag with the
+// same character, quest ref and name. It is the inverse of
+// RemoveCharacterFlags, used to put removed flags back. Invalid or zero-valued
+// flags fail closed with ErrInvalidSnapshot.
+func PutFlags(snapshot Snapshot, flags []Flag) (Snapshot, error) {
+	normalized := normalizeSnapshot(snapshot)
+	if err := validateSnapshot(normalized); err != nil {
+		return Snapshot{}, err
+	}
+	replacing := make(map[string]struct{}, len(flags))
+	incoming := make([]Flag, 0, len(flags))
+	for _, flag := range flags {
+		flag = normalizeFlag(flag)
+		if !validFlag(flag) {
+			return Snapshot{}, ErrInvalidSnapshot
+		}
+		replacing[flagKey(flag.Character, flag.QuestRef, flag.Name)] = struct{}{}
+		incoming = append(incoming, flag)
+	}
+	merged := make([]Flag, 0, len(normalized.Flags)+len(incoming))
+	for _, flag := range normalized.Flags {
+		if _, ok := replacing[flagKey(flag.Character, flag.QuestRef, flag.Name)]; ok {
+			continue
+		}
+		merged = append(merged, flag)
+	}
+	merged = append(merged, incoming...)
+	next := normalizeSnapshot(Snapshot{Flags: merged})
+	if err := validateSnapshot(next); err != nil {
+		return Snapshot{}, err
+	}
+	return next, nil
+}
+
 // CharacterSnapshotFor validates the supplied snapshot and returns the
 // canonical non-zero flags for one exact character name.
 func CharacterSnapshotFor(snapshot Snapshot, character string) (CharacterSnapshot, bool, error) {

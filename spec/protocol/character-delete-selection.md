@@ -90,6 +90,27 @@ The current server-owned behavior is:
 6. the server emits `PLAYER_DELETE_SUCCESS(account_index)` and stays in `SELECT`
 7. on rejection, the server emits `PLAYER_DELETE_FAILURE` and stays in `SELECT`
 
+## Durable state removal
+
+A successful delete also removes the durable per-character state that the deleted character owned, so a character created later in the same slot never inherits it. This is a server-side persistence rule only: no packet layout, header or length changes.
+
+Character ids are allocated from the slots of the account alone, so a slot freed by a delete can hand out the same id again. Warehouse and mall rows are keyed by `login + character id`, and quest flags are keyed by character name. All three therefore have to be removed with the character.
+
+On a successful delete the server removes, for the deleted character only:
+- the durable warehouse row for `login + character id`: its cells, its password and its warehouse gold
+- the durable mall cells for `login + character id`, and the in-memory mall seed for the same key
+- every durable quest flag whose character name is the deleted character's name (exact name match)
+
+Quest flags have no character id: they are keyed by character name only, so an identically named character on another account shares them. This slice keeps that keying and removes by the deleted character's exact name.
+
+Rules:
+- the removal runs after the slot, code and populated-slot checks and before the cleared account snapshot is saved; if any removal fails, the stores already changed are restored and the server answers `PLAYER_DELETE_FAILURE`; if the account snapshot cannot be saved, all removed state is restored the same way and the server answers `PLAYER_DELETE_FAILURE`; in both cases the server stays in `SELECT` and the slot stays populated
+- a store that holds nothing for the deleted character is not rewritten and is not created
+- other slots of the account, other accounts and other character names keep their warehouse, mall and quest state untouched
+- a rejected delete (empty or unknown slot, empty private code) touches no durable state at all
+- a character created afterwards in the freed slot, with the same name or another one, starts with an empty warehouse, an empty mall and no quest flags, also after the stores are reloaded from their files
+- the freed slot may receive the same character id again; this slice does not change id allocation
+
 ## Scope
 
 This slice freezes:
@@ -97,6 +118,7 @@ This slice freezes:
 - the success response layout
 - the minimal failure response layout
 - persistence of the cleared slot
+- removal of the deleted character's durable warehouse, mall and quest state
 
 It does not yet freeze:
 - real social-id validation

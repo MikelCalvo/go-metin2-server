@@ -633,3 +633,101 @@ func TestFileStoreValidateRejectsSymlinkedQuestStateCrashTemp(t *testing.T) {
 		t.Fatalf("expected ErrInvalidSnapshot for symlinked quest crash temp, got %v", err)
 	}
 }
+
+func TestRemoveCharacterFlagsDropsOnlyExactNameAndReturnsRemoved(t *testing.T) {
+	snapshot := Snapshot{Flags: []Flag{
+		{Character: "Hero", QuestRef: "quest:first_steps", Name: "step", Value: 2},
+		{Character: "Hero", QuestRef: "quest:second", Name: "done", Value: 1},
+		{Character: "HeroTwin", QuestRef: "quest:first_steps", Name: "step", Value: 3},
+		{Character: "hero", QuestRef: "quest:first_steps", Name: "step", Value: 4},
+	}}
+
+	next, removed, err := RemoveCharacterFlags(snapshot, " Hero ")
+	if err != nil {
+		t.Fatalf("remove flags: %v", err)
+	}
+	wantRemoved := []Flag{
+		{Character: "Hero", QuestRef: "quest:first_steps", Name: "step", Value: 2},
+		{Character: "Hero", QuestRef: "quest:second", Name: "done", Value: 1},
+	}
+	if !reflect.DeepEqual(removed, wantRemoved) {
+		t.Fatalf("unexpected removed flags:\n got: %#v\nwant: %#v", removed, wantRemoved)
+	}
+	wantNext := Snapshot{Flags: []Flag{
+		{Character: "HeroTwin", QuestRef: "quest:first_steps", Name: "step", Value: 3},
+		{Character: "hero", QuestRef: "quest:first_steps", Name: "step", Value: 4},
+	}}
+	if !reflect.DeepEqual(next, normalizeSnapshot(wantNext)) {
+		t.Fatalf("unexpected remaining flags:\n got: %#v\nwant: %#v", next, normalizeSnapshot(wantNext))
+	}
+	if len(snapshot.Flags) != 4 {
+		t.Fatalf("input snapshot was mutated: %#v", snapshot.Flags)
+	}
+}
+
+func TestRemoveCharacterFlagsIsNoopWhenNothingToRemove(t *testing.T) {
+	snapshot := Snapshot{Flags: []Flag{{Character: "Hero", QuestRef: "quest:first_steps", Name: "step", Value: 2}}}
+	for _, name := range []string{"Nobody", "", "  ", "bad name", "Her"} {
+		next, removed, err := RemoveCharacterFlags(snapshot, name)
+		if err != nil {
+			t.Fatalf("%q: unexpected error %v", name, err)
+		}
+		if len(removed) != 0 {
+			t.Fatalf("%q: unexpected removed flags %#v", name, removed)
+		}
+		if !reflect.DeepEqual(next, normalizeSnapshot(snapshot)) {
+			t.Fatalf("%q: snapshot changed: %#v", name, next)
+		}
+	}
+	if next, removed, err := RemoveCharacterFlags(Snapshot{}, "Hero"); err != nil || len(removed) != 0 || len(next.Flags) != 0 {
+		t.Fatalf("empty snapshot: next=%#v removed=%#v err=%v", next, removed, err)
+	}
+}
+
+func TestRemoveCharacterFlagsRejectsInvalidSnapshot(t *testing.T) {
+	invalid := Snapshot{Flags: []Flag{{Character: "Hero", QuestRef: "quest:first_steps", Name: "step", Value: 0}}}
+	if _, _, err := RemoveCharacterFlags(invalid, "Hero"); !errors.Is(err, ErrInvalidSnapshot) {
+		t.Fatalf("expected ErrInvalidSnapshot, got %v", err)
+	}
+}
+
+func TestPutFlagsRestoresRemovedFlagsAndReplacesSameKey(t *testing.T) {
+	original := Snapshot{Flags: []Flag{
+		{Character: "Hero", QuestRef: "quest:first_steps", Name: "step", Value: 2},
+		{Character: "Hero", QuestRef: "quest:second", Name: "done", Value: 1},
+		{Character: "Other", QuestRef: "quest:first_steps", Name: "step", Value: 3},
+	}}
+	removedSnapshot, removed, err := RemoveCharacterFlags(original, "Hero")
+	if err != nil || len(removed) != 2 {
+		t.Fatalf("remove: removed=%#v err=%v", removed, err)
+	}
+	restored, err := PutFlags(removedSnapshot, removed)
+	if err != nil {
+		t.Fatalf("put flags: %v", err)
+	}
+	if !reflect.DeepEqual(restored, normalizeSnapshot(original)) {
+		t.Fatalf("restore differs from the original:\n got: %#v\nwant: %#v", restored, normalizeSnapshot(original))
+	}
+
+	replaced, err := PutFlags(restored, []Flag{{Character: "Hero", QuestRef: "quest:first_steps", Name: "step", Value: 9}})
+	if err != nil {
+		t.Fatalf("put replacing flag: %v", err)
+	}
+	if len(replaced.Flags) != 3 {
+		t.Fatalf("put duplicated a flag: %#v", replaced.Flags)
+	}
+	flag, found, err := ExactFlag(replaced, "Hero", "quest:first_steps", "step")
+	if err != nil || !found || flag.Value != 9 {
+		t.Fatalf("flag not replaced: %#v found=%v err=%v", flag, found, err)
+	}
+
+	for name, bad := range map[string]Flag{
+		"zero_value":    {Character: "Hero", QuestRef: "quest:first_steps", Name: "step", Value: 0},
+		"bad_quest_ref": {Character: "Hero", QuestRef: "first_steps", Name: "step", Value: 1},
+		"bad_character": {Character: "bad name", QuestRef: "quest:first_steps", Name: "step", Value: 1},
+	} {
+		if _, err := PutFlags(restored, []Flag{bad}); !errors.Is(err, ErrInvalidSnapshot) {
+			t.Fatalf("%s: expected ErrInvalidSnapshot, got %v", name, err)
+		}
+	}
+}

@@ -7528,7 +7528,9 @@ func newGameRuntimeWithOptionalGroundSQL(cfg config.Service, store loginticket.S
 					if !hasTicket {
 						return worldentry.DeleteResult{Accepted: false}
 					}
-					updatedCharacters, deletedIndex, ok := deleteCharacterFromTicket(accounts, sessionTicket.Login, sessionTicket.Empire, sessionTicket.Characters, packet)
+					updatedCharacters, deletedIndex, ok := deleteCharacterFromTicket(accounts, sessionTicket.Login, sessionTicket.Empire, sessionTicket.Characters, packet, func(deleted loginticket.Character) (func(), error) {
+						return runtime.removeDeletedCharacterDurableState(sessionTicket.Login, deleted)
+					})
 					if !ok {
 						return worldentry.DeleteResult{Accepted: false}
 					}
@@ -11503,7 +11505,199 @@ func saveAccountSnapshot(store accountstore.Store, login string, empire uint8, c
 	return store.Save(accountstore.Account{Login: login, Empire: empire, Characters: cloneCharacters(characters)}) == nil
 }
 
-func deleteCharacterFromTicket(store accountstore.Store, login string, empire uint8, characters []loginticket.Character, packet worldproto.CharacterDeletePacket) ([]loginticket.Character, uint8, bool) {
+// purgeDeletedCharacterState removes the durable per-character state of a
+// character that is being deleted and returns a restore func that puts back
+// what was removed. The restore func is nil only when the error is non-nil,
+// in which case everything already removed has been restored.
+type purgeDeletedCharacterState func(deleted loginticket.Character) (restore func(), err error)
+
+// removeDeletedCharacterDurableState drops the warehouse row, the mall cells
+// (store and in-memory seed) and the quest flags that belong to a character
+// being deleted, so a character created later in the freed slot never inherits
+// them: character ids are allocated per account slot and can repeat, and quest
+// flags are keyed by name. A store that holds nothing for the character is not
+// written. Steps run one after another and each holds only its own store lock;
+// when a step fails the earlier ones are undone on a best-effort basis.
+func (r *gameRuntime) removeDeletedCharacterDurableState(login string, deleted loginticket.Character) (func(), error) {
+	if r == nil || deleted.ID == 0 {
+		return func() {}, nil
+	}
+	login = strings.TrimSpace(login)
+	var undo []func() error
+	restore := func() {
+		for i := len(undo) - 1; i >= 0; i-- {
+			_ = undo[i]()
+		}
+	}
+	steps := []func() (func() error, error){
+		func() (func() error, error) { return r.removeDeletedCharacterWarehouse(login, deleted.ID) },
+		func() (func() error, error) { return r.removeDeletedCharacterMall(login, deleted.ID) },
+		func() (func() error, error) { return r.removeDeletedCharacterQuestFlags(deleted.Name) },
+	}
+	for _, step := range steps {
+		undoStep, err := step()
+		if err != nil {
+			restore()
+			return nil, err
+		}
+		if undoStep != nil {
+			undo = append(undo, undoStep)
+		}
+	}
+	return restore, nil
+}
+
+func (r *gameRuntime) removeDeletedCharacterWarehouse(login string, characterID uint32) (func() error, error) {
+	if r.safeboxStore == nil {
+		return nil, nil
+	}
+	r.safeboxPersistMu.Lock()
+	defer r.safeboxPersistMu.Unlock()
+	snapshot, err := safeboxstore.LoadOrEmpty(r.safeboxStore)
+	if err != nil {
+		return nil, err
+	}
+	next, row, removed, err := safeboxstore.RemoveCharacter(snapshot, login, characterID)
+	if err != nil {
+		return nil, err
+	}
+	if !removed {
+		return nil, nil
+	}
+	if err := r.safeboxStore.Save(next); err != nil {
+		return nil, err
+	}
+	return func() error {
+		r.safeboxPersistMu.Lock()
+		defer r.safeboxPersistMu.Unlock()
+		current, err := safeboxstore.LoadOrEmpty(r.safeboxStore)
+		if err != nil {
+			return err
+		}
+		restored, err := safeboxstore.PutCharacter(current, row)
+		if err != nil {
+			return err
+		}
+		return r.safeboxStore.Save(restored)
+	}, nil
+}
+
+func (r *gameRuntime) removeDeletedCharacterMall(login string, characterID uint32) (func() error, error) {
+	var undoStore func() error
+	if r.mallStore != nil {
+		undo, err := r.removeDeletedCharacterMallStoreRow(login, characterID)
+		if err != nil {
+			return nil, err
+		}
+		undoStore = undo
+	}
+	key := mallCharacterKey(login, characterID)
+	r.mallSeedMu.Lock()
+	seed, hadSeed := r.mallSeedCells[key]
+	delete(r.mallSeedCells, key)
+	r.mallSeedMu.Unlock()
+	if undoStore == nil && !hadSeed {
+		return nil, nil
+	}
+	return func() error {
+		if hadSeed {
+			r.mallSeedMu.Lock()
+			if r.mallSeedCells == nil {
+				r.mallSeedCells = make(map[string]map[uint8]inventory.ItemInstance)
+			}
+			r.mallSeedCells[key] = seed
+			r.mallSeedMu.Unlock()
+		}
+		if undoStore != nil {
+			return undoStore()
+		}
+		return nil
+	}, nil
+}
+
+func (r *gameRuntime) removeDeletedCharacterMallStoreRow(login string, characterID uint32) (func() error, error) {
+	r.mallPersistMu.Lock()
+	defer r.mallPersistMu.Unlock()
+	snapshot, err := safeboxstore.LoadMallOrEmpty(r.mallStore)
+	if err != nil {
+		return nil, err
+	}
+	hasRow := false
+	for _, row := range snapshot.Characters {
+		if strings.TrimSpace(row.Login) == login && row.CharacterID == characterID {
+			hasRow = true
+			break
+		}
+	}
+	if !hasRow {
+		return nil, nil
+	}
+	cells := safeboxstore.MallCharacterCells(snapshot, login, characterID)
+	next, err := safeboxstore.ReplaceMallCharacterCells(snapshot, login, characterID, nil)
+	if err != nil {
+		return nil, err
+	}
+	if err := r.mallStore.Save(next); err != nil {
+		return nil, err
+	}
+	return func() error {
+		r.mallPersistMu.Lock()
+		defer r.mallPersistMu.Unlock()
+		current, err := safeboxstore.LoadMallOrEmpty(r.mallStore)
+		if err != nil {
+			return err
+		}
+		restored, err := safeboxstore.ReplaceMallCharacterCells(current, login, characterID, cells)
+		if err != nil {
+			return err
+		}
+		return r.mallStore.Save(restored)
+	}, nil
+}
+
+func (r *gameRuntime) removeDeletedCharacterQuestFlags(name string) (func() error, error) {
+	name = strings.TrimSpace(name)
+	if r.questStateStore == nil || name == "" {
+		return nil, nil
+	}
+	r.questStateMu.Lock()
+	defer r.questStateMu.Unlock()
+	snapshot, err := r.questStateStore.Load()
+	if err != nil {
+		if errors.Is(err, queststate.ErrSnapshotNotFound) {
+			return nil, nil
+		}
+		return nil, err
+	}
+	next, removed, err := queststate.RemoveCharacterFlags(snapshot, name)
+	if err != nil {
+		return nil, err
+	}
+	if len(removed) == 0 {
+		return nil, nil
+	}
+	if err := r.questStateStore.Save(next); err != nil {
+		return nil, err
+	}
+	return func() error {
+		r.questStateMu.Lock()
+		defer r.questStateMu.Unlock()
+		current, err := r.questStateStore.Load()
+		if err != nil {
+			if !errors.Is(err, queststate.ErrSnapshotNotFound) {
+				return err
+			}
+			current = queststate.Snapshot{}
+		}
+		restored, err := queststate.PutFlags(current, removed)
+		if err != nil {
+			return err
+		}
+		return r.questStateStore.Save(restored)
+	}, nil
+}
+
+func deleteCharacterFromTicket(store accountstore.Store, login string, empire uint8, characters []loginticket.Character, packet worldproto.CharacterDeletePacket, purge purgeDeletedCharacterState) ([]loginticket.Character, uint8, bool) {
 	index := int(packet.Index)
 	if index < 0 || index >= len(characters) {
 		return nil, 0, false
@@ -11514,9 +11708,20 @@ func deleteCharacterFromTicket(store accountstore.Store, login string, empire ui
 	if characters[index].ID == 0 {
 		return nil, 0, false
 	}
+	var restore func()
+	if purge != nil {
+		var err error
+		restore, err = purge(characters[index])
+		if err != nil {
+			return nil, 0, false
+		}
+	}
 	updatedCharacters := cloneCharacters(characters)
 	updatedCharacters[index] = loginticket.Character{}
 	if !saveAccountSnapshot(store, login, empire, updatedCharacters) {
+		if restore != nil {
+			restore()
+		}
 		return nil, 0, false
 	}
 	return updatedCharacters, packet.Index, true

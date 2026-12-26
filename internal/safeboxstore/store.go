@@ -517,6 +517,59 @@ func ReplaceCharacterMoney(snapshot Snapshot, login string, characterID uint32, 
 	return next, nil
 }
 
+// RemoveCharacter drops the whole durable warehouse row (cells, password and
+// money) of one login + character id and returns the row it removed. removed
+// is false when the snapshot holds no such row; the returned snapshot is then
+// the normalized input and callers should skip the write. A login or id that
+// can never own a row (see validateSnapshot) is not an error: there is nothing
+// to remove. An invalid input snapshot fails closed with ErrInvalidSnapshot.
+func RemoveCharacter(snapshot Snapshot, login string, characterID uint32) (Snapshot, CharacterRow, bool, error) {
+	login = strings.TrimSpace(login)
+	normalized := normalizeSnapshot(snapshot)
+	if err := validateSnapshot(normalized); err != nil {
+		return Snapshot{}, CharacterRow{}, false, err
+	}
+	if !validLogin(login) || characterID == 0 {
+		return normalized, CharacterRow{}, false, nil
+	}
+	filtered := make([]CharacterRow, 0, len(normalized.Characters))
+	var removedRow CharacterRow
+	removed := false
+	for _, row := range normalized.Characters {
+		if row.Login == login && row.CharacterID == characterID {
+			removedRow = row
+			removed = true
+			continue
+		}
+		filtered = append(filtered, row)
+	}
+	if !removed {
+		return normalized, CharacterRow{}, false, nil
+	}
+	return normalizeSnapshot(Snapshot{Characters: filtered}), removedRow, true, nil
+}
+
+// PutCharacter upserts one complete character row (cells, password and money),
+// replacing any existing row for the same login + character id. It is the
+// inverse of RemoveCharacter, used to put a removed row back.
+func PutCharacter(snapshot Snapshot, row CharacterRow) (Snapshot, error) {
+	row = normalizeCharacterRow(row)
+	normalized := normalizeSnapshot(snapshot)
+	filtered := make([]CharacterRow, 0, len(normalized.Characters)+1)
+	for _, existing := range normalized.Characters {
+		if existing.Login == row.Login && existing.CharacterID == row.CharacterID {
+			continue
+		}
+		filtered = append(filtered, existing)
+	}
+	filtered = append(filtered, row)
+	next := normalizeSnapshot(Snapshot{Characters: filtered})
+	if err := validateSnapshot(next); err != nil {
+		return Snapshot{}, err
+	}
+	return next, nil
+}
+
 func normalizeSnapshot(snapshot Snapshot) Snapshot {
 	normalized := Snapshot{Characters: cloneCharacterRows(snapshot.Characters)}
 	if normalized.Characters == nil {
