@@ -1024,3 +1024,198 @@ func TestHandleAttackKillQuestRequireGateAppliesWhenMet(t *testing.T) {
 		t.Fatalf("unexpected quest-state after gated hit kill:\n got: %#v\nwant: %#v", loaded, want)
 	}
 }
+
+// gatedKillQuestRewardOutcome carries the observable result of killing one mob whose
+// authored descriptor combines independent EXP/gold/item rewards with a kill-quest
+// credit that is gated on quest:first_steps.met_guide = 1.
+type gatedKillQuestRewardOutcome struct {
+	runtime    *gameRuntime
+	accounts   *accountstore.FileStore
+	questStore *recordingKillQuestStore
+	killer     loginticket.Character
+	login      string
+	targetVID  uint32
+	killOut    [][]byte
+}
+
+func killGatedQuestRewardMob(t *testing.T, label string, charID uint32, key uint32, requirementMet bool) gatedKillQuestRewardOutcome {
+	t.Helper()
+	login := "kill-quest-gate-rewards-" + label
+	ticketStore := loginticket.NewFileStore(t.TempDir())
+	killer := peerVisibilityCharacter("KillQuestGateRewards"+label, 0x01030000|charID, 0x02040000|charID, 1100, 2100, 0, 101, 201)
+	killer.Points[bootstrapExperiencePointType] = 25
+	killer.Gold = 40
+	issuePeerTicket(t, ticketStore, login, key, killer)
+
+	accounts := accountstore.NewFileStore(t.TempDir())
+	if err := accounts.Save(accountstore.Account{Login: login, Empire: killer.Empire, Characters: []loginticket.Character{killer}}); err != nil {
+		t.Fatalf("seed gated reward killer account: %v", err)
+	}
+	questStore := &recordingKillQuestStore{MemoryStore: queststate.NewMemoryStore()}
+	runtime, err := newGameRuntimeWithStoresAndTransferTriggersAndItemAndQuestStore(
+		config.Service{LegacyAddr: ":13000", PublicAddr: "127.0.0.1"},
+		ticketStore,
+		accounts,
+		staticstore.NewMemoryStore(),
+		interactionstore.NewMemoryStore(),
+		itemcatalog.NewMemoryStore(),
+		questStore,
+		nil,
+	)
+	if err != nil {
+		t.Fatalf("new gated reward kill quest runtime: %v", err)
+	}
+	currentTime := time.Unix(1_700_000_900, 0)
+	runtime.now = func() time.Time { return currentTime }
+
+	bundle := contentbundle.Bundle{
+		DropTables: []contentbundle.DropTable{{
+			Ref:              "loot.qa_gate_rewards",
+			RewardExperience: 75,
+			RewardGold:       60,
+			DropVnums:        []uint32{27001},
+			RewardQuestRef:   "quest:first_steps",
+			RewardQuestFlag:  "killed_qa_mob",
+			RewardQuestTo:    1,
+			RewardQuestText:  "Quest updated: first_steps.killed_qa_mob = 1.",
+			RequireQuestRef:  "quest:first_steps",
+			RequireQuestFlag: "met_guide",
+			RequireQuestFrom: 1,
+		}},
+		ItemTemplates: rewardDropItemTemplates(27001),
+		SpawnGroups: []contentbundle.SpawnGroup{{
+			Ref:                "practice.gate_rewards",
+			Name:               "GateRewardsMob" + label,
+			MapIndex:           bootstrapMapIndex,
+			X:                  1200,
+			Y:                  2200,
+			RaceNum:            20350,
+			CombatProfile:      worldruntime.StaticActorCombatProfileTrainingDummy,
+			RewardDropTableRef: "loot.qa_gate_rewards",
+		}},
+		InteractionDefinitions: []interactionstore.Definition{metGuideQuestFlagWriterDefinition()},
+	}
+	if requirementMet {
+		bundle.QuestState = []queststate.Flag{{Character: killer.Name, QuestRef: "quest:first_steps", Name: "met_guide", Value: 1}}
+	}
+	if _, err := runtime.ImportContentBundle(bundle); err != nil {
+		t.Fatalf("import gated reward kill quest bundle: %v", err)
+	}
+	actors := runtime.StaticActors()
+	if len(actors) != 1 || actors[0].RewardExperience != 75 || actors[0].RewardGold != 60 || !reflect.DeepEqual(actors[0].RewardDropVnums, []uint32{27001}) || actors[0].RewardQuestFlag != "killed_qa_mob" || actors[0].RequireQuestFlag != "met_guide" || actors[0].RequireQuestFrom != 1 {
+		t.Fatalf("expected one live actor carrying rewards, quest credit and require gate, got %+v", actors)
+	}
+	targetVID := uint32(actors[0].EntityID)
+
+	flow, _ := enterGameWithLoginTicket(t, runtime.SessionFactory(), login, key)
+	t.Cleanup(func() { closeSessionFlow(t, flow) })
+	if out, err := flow.HandleClientFrame(decodeSingleFrame(t, combatproto.EncodeClientTarget(combatproto.ClientTargetPacket{TargetVID: targetVID}))); err != nil || len(out) != 1 {
+		t.Fatalf("expected gated reward target selection to return 1 frame, got frames=%d err=%v", len(out), err)
+	}
+	drainAcceptedTargetCreateNewIfQueued(t, flow)
+	var killOut [][]byte
+	for hit := 1; hit <= int(worldruntime.TrainingDummyBootstrapMaxHP); hit++ {
+		if hit > 1 {
+			currentTime = currentTime.Add(bootstrapNormalAttackCadenceWindow)
+		}
+		killOut, err = flow.HandleClientFrame(decodeSingleFrame(t, combatproto.EncodeClientAttack(combatproto.ClientAttackPacket{AttackType: combatproto.ClientAttackTypeNormal, TargetVID: targetVID})))
+		if err != nil {
+			t.Fatalf("unexpected gated reward kill attack error on hit %d: %v", hit, err)
+		}
+	}
+	return gatedKillQuestRewardOutcome{runtime: runtime, accounts: accounts, questStore: questStore, killer: killer, login: login, targetVID: targetVID, killOut: killOut}
+}
+
+// assertGatedKillQuestIndependentRewards checks death, EXP/gold point changes, independent
+// ground loot and the persisted scalar account state shared by both gate branches.
+func assertGatedKillQuestIndependentRewards(t *testing.T, outcome gatedKillQuestRewardOutcome) {
+	t.Helper()
+	dead, err := worldproto.DecodeDead(decodeSingleFrame(t, outcome.killOut[0]))
+	if err != nil || dead.VID != outcome.targetVID {
+		t.Fatalf("unexpected gated reward dead frame: dead=%+v err=%v", dead, err)
+	}
+	exp, err := worldproto.DecodePlayerPointChange(decodeSingleFrame(t, outcome.killOut[3]))
+	if err != nil || exp.Type != bootstrapExperiencePointType || exp.Amount != 75 || exp.Value != 100 {
+		t.Fatalf("unexpected gated reward experience point change: %+v err=%v", exp, err)
+	}
+	gold, err := worldproto.DecodePlayerPointChange(decodeSingleFrame(t, outcome.killOut[4]))
+	if err != nil || gold.Type != bootstrapGoldPointType || gold.Amount != 60 || gold.Value != 100 {
+		t.Fatalf("unexpected gated reward gold point change: %+v err=%v", gold, err)
+	}
+	ground, err := itemproto.DecodeGroundAdd(decodeSingleFrame(t, outcome.killOut[5]))
+	if err != nil || ground.VID == 0 || ground.Vnum != 27001 {
+		t.Fatalf("unexpected gated reward ground add: %+v err=%v", ground, err)
+	}
+	ownership, err := itemproto.DecodeOwnership(decodeSingleFrame(t, outcome.killOut[6]))
+	if err != nil || ownership.VID != ground.VID || ownership.OwnerName != outcome.killer.Name {
+		t.Fatalf("unexpected gated reward ownership: %+v err=%v", ownership, err)
+	}
+	if currency, ok := outcome.runtime.CurrencySnapshot(outcome.killer.Name); !ok || currency.Gold != 100 {
+		t.Fatalf("expected live gold 100 after gated reward kill, ok=%v snapshot=%+v", ok, currency)
+	}
+	if points, ok := outcome.runtime.PointsSnapshot(outcome.killer.Name); !ok || points.Points[bootstrapExperiencePointType] != 100 {
+		t.Fatalf("expected live experience 100 after gated reward kill, ok=%v snapshot=%+v", ok, points)
+	}
+	account, err := outcome.accounts.Load(outcome.login)
+	if err != nil {
+		t.Fatalf("load account after gated reward kill: %v", err)
+	}
+	if len(account.Characters) != 1 || account.Characters[0].Gold != 100 || account.Characters[0].Points[bootstrapExperiencePointType] != 100 {
+		t.Fatalf("expected persisted scalar rewards gold=100 exp=100, got %+v", account.Characters)
+	}
+}
+
+func TestHandleAttackKillQuestRequireGateUnmetKeepsIndependentRewards(t *testing.T) {
+	outcome := killGatedQuestRewardMob(t, "Unmet", 0x56, 0x56565656, false)
+	if len(outcome.killOut) != 7 {
+		t.Fatalf("expected unmet gate kill to return dead/clear/damage-info plus exp/gold/ground/ownership without quest chat, got %d frames", len(outcome.killOut))
+	}
+	assertGatedKillQuestIndependentRewards(t, outcome)
+	for index, raw := range outcome.killOut {
+		if chat, err := chatproto.DecodeChatDelivery(decodeSingleFrame(t, raw)); err == nil {
+			t.Fatalf("expected no chat when the require gate is unmet, got %+v at frame %d", chat, index)
+		}
+	}
+	if len(outcome.questStore.transitions) != 0 {
+		t.Fatalf("expected no ApplyTransition attempt when the require gate is unmet, got %#v", outcome.questStore.transitions)
+	}
+	loaded, err := outcome.questStore.Load()
+	if err != nil {
+		t.Fatalf("load quest-state after unmet gated reward kill: %v", err)
+	}
+	if want := (queststate.Snapshot{Flags: []queststate.Flag{}}); !reflect.DeepEqual(loaded, want) {
+		t.Fatalf("unmet gated reward kill changed quest-state:\n got: %#v\nwant: %#v", loaded, want)
+	}
+}
+
+func TestHandleAttackKillQuestRequireGateMetKeepsIndependentRewardsAndAppliesOnce(t *testing.T) {
+	outcome := killGatedQuestRewardMob(t, "Met", 0x57, 0x57575757, true)
+	if len(outcome.killOut) != 8 {
+		t.Fatalf("expected met gate kill to return dead/clear/damage-info, exp/gold/ground/ownership and one quest chat, got %d frames", len(outcome.killOut))
+	}
+	assertGatedKillQuestIndependentRewards(t, outcome)
+	chat, err := chatproto.DecodeChatDelivery(decodeSingleFrame(t, outcome.killOut[7]))
+	if err != nil || chat.Type != chatproto.ChatTypeInfo || chat.VID != 0 || chat.Empire != 0 || chat.Message != "Quest updated: first_steps.killed_qa_mob = 1." {
+		t.Fatalf("unexpected met gate kill quest chat: %+v err=%v", chat, err)
+	}
+	for index, raw := range outcome.killOut[:7] {
+		if _, err := chatproto.DecodeChatDelivery(decodeSingleFrame(t, raw)); err == nil {
+			t.Fatalf("expected the quest chat to be the only chat frame, found another at %d", index)
+		}
+	}
+	wantTransitions := []queststate.Transition{{Character: outcome.killer.Name, QuestRef: "quest:first_steps", Flag: "killed_qa_mob", From: 0, To: 1}}
+	if !reflect.DeepEqual(outcome.questStore.transitions, wantTransitions) {
+		t.Fatalf("unexpected met gate kill transition attempts: got %#v, want %#v", outcome.questStore.transitions, wantTransitions)
+	}
+	loaded, err := outcome.questStore.Load()
+	if err != nil {
+		t.Fatalf("load quest-state after met gated reward kill: %v", err)
+	}
+	want := queststate.Snapshot{Flags: []queststate.Flag{
+		{Character: outcome.killer.Name, QuestRef: "quest:first_steps", Name: "killed_qa_mob", Value: 1},
+		{Character: outcome.killer.Name, QuestRef: "quest:first_steps", Name: "met_guide", Value: 1},
+	}}
+	if !reflect.DeepEqual(loaded, want) {
+		t.Fatalf("unexpected quest-state after met gated reward kill:\n got: %#v\nwant: %#v", loaded, want)
+	}
+}
