@@ -770,14 +770,16 @@ type ItemTemplateReferenceSummary struct {
 }
 
 type ShopCatalogSummary struct {
-	Kind       string                    `json:"kind"`
-	Ref        string                    `json:"ref"`
-	Title      string                    `json:"title"`
-	EntryCount int                       `json:"entry_count"`
-	Entries    []ShopCatalogEntrySummary `json:"entries,omitempty"`
+	Kind       string                                `json:"kind"`
+	Ref        string                                `json:"ref"`
+	Title      string                                `json:"title"`
+	EntryCount int                                   `json:"entry_count"`
+	Tabs       []interactionstore.MerchantCatalogTab `json:"tabs,omitempty"`
+	Entries    []ShopCatalogEntrySummary             `json:"entries,omitempty"`
 }
 
 type ShopCatalogEntrySummary struct {
+	Tab                  *uint8                   `json:"tab,omitempty"`
 	Slot                 uint16                   `json:"slot"`
 	ItemVnum             uint32                   `json:"item_vnum"`
 	ItemName             string                   `json:"item_name"`
@@ -2319,6 +2321,7 @@ func normalizeShopCatalogSummary(catalog ShopCatalogSummary) ShopCatalogSummary 
 	catalog.Kind = strings.TrimSpace(catalog.Kind)
 	catalog.Ref = strings.TrimSpace(catalog.Ref)
 	catalog.Title = strings.TrimSpace(catalog.Title)
+	catalog.Tabs = append([]interactionstore.MerchantCatalogTab(nil), catalog.Tabs...)
 	catalog.Entries = cloneShopCatalogEntrySummaries(catalog.Entries)
 	catalog.EntryCount = len(catalog.Entries)
 	return catalog
@@ -2429,6 +2432,10 @@ func cloneShopCatalogEntrySummaries(entries []ShopCatalogEntrySummary) []ShopCat
 	cloned := make([]ShopCatalogEntrySummary, len(entries))
 	copy(cloned, entries)
 	for i := range cloned {
+		if cloned[i].Tab != nil {
+			tab := *cloned[i].Tab
+			cloned[i].Tab = &tab
+		}
 		if cloned[i].Stock != nil {
 			stock := *cloned[i].Stock
 			cloned[i].Stock = &stock
@@ -2441,6 +2448,12 @@ func cloneShopCatalogEntrySummaries(entries []ShopCatalogEntrySummary) []ShopCat
 		cloned[i].EquipEffect = cloneItemTemplatePointEffect(cloned[i].EquipEffect)
 	}
 	sort.Slice(cloned, func(i int, j int) bool {
+		if (cloned[i].Tab == nil) != (cloned[j].Tab == nil) {
+			return cloned[i].Tab == nil
+		}
+		if cloned[i].Tab != nil && *cloned[i].Tab != *cloned[j].Tab {
+			return *cloned[i].Tab < *cloned[j].Tab
+		}
 		if cloned[i].Slot == cloned[j].Slot {
 			return cloned[i].ItemVnum < cloned[j].ItemVnum
 		}
@@ -3957,6 +3970,7 @@ func shopCatalogSummary(definition interactionstore.Definition, itemTemplatesByV
 		Ref:        definition.Ref,
 		Title:      definition.Title,
 		EntryCount: len(definition.Catalog),
+		Tabs:       append([]interactionstore.MerchantCatalogTab(nil), definition.Tabs...),
 	}
 	if len(definition.Catalog) == 0 {
 		return summary
@@ -3964,7 +3978,13 @@ func shopCatalogSummary(definition interactionstore.Definition, itemTemplatesByV
 	summary.Entries = make([]ShopCatalogEntrySummary, 0, len(definition.Catalog))
 	for _, entry := range definition.Catalog {
 		template := itemcatalog.NormalizeTemplate(itemTemplatesByVnum[entry.ItemVnum])
+		var tab *uint8
+		if len(definition.Tabs) > 0 {
+			tabIndex := entry.Tab
+			tab = &tabIndex
+		}
 		summary.Entries = append(summary.Entries, ShopCatalogEntrySummary{
+			Tab:                  tab,
 			Slot:                 entry.Slot,
 			ItemVnum:             entry.ItemVnum,
 			ItemName:             template.Name,

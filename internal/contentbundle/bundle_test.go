@@ -2126,6 +2126,119 @@ func TestBuildImportPreviewReturnsWarpDestinationDeltas(t *testing.T) {
 	}
 }
 
+// START_EX summaries preserve ordered authored tabs and each entry's zero-based tab,
+// including tab zero. Flat START summaries omit both additions. Preview deltas
+// retain exact before/after summaries for renames, reorders and reassignment;
+// identical catalogs produce no delta. These fields do not change shop behavior.
+func TestShopCatalogTabPreviewContract(t *testing.T) {
+	baseShop := interactionstore.Definition{
+		Kind: interactionstore.KindShopPreview, Ref: "npc:merchant", Title: "Merchant",
+		Tabs: []interactionstore.MerchantCatalogTab{{Name: "Potions"}, {Name: "Weapons"}},
+		Catalog: []interactionstore.MerchantCatalogEntry{
+			{Tab: 0, Slot: 0, ItemVnum: 27001, Price: 50, Count: 1},
+			{Tab: 1, Slot: 0, ItemVnum: 11200, Price: 500, Count: 1},
+		},
+	}
+	bundle := func(shop interactionstore.Definition) Bundle {
+		return Bundle{ItemTemplates: testMerchantItemTemplates(), InteractionDefinitions: []interactionstore.Definition{shop}}
+	}
+	currentJSON := `{"kind":"shop_preview","ref":"npc:merchant","title":"Merchant","entry_count":2,"tabs":[{"name":"Potions","coin_type":0},{"name":"Weapons","coin_type":0}],"entries":[{"tab":0,"slot":0,"item_vnum":27001,"item_name":"Small Red Potion","count":1,"price":50,"stackable":true,"max_count":200,"shop_buy_price":5},{"tab":1,"slot":0,"item_vnum":11200,"item_name":"Wooden Sword","count":1,"price":500,"stackable":false,"max_count":1}]}`
+	renamedJSON := strings.Replace(currentJSON, `"Weapons"`, `"Arms"`, 1)
+	reorderedJSON := strings.Replace(currentJSON, `{"name":"Potions","coin_type":0},{"name":"Weapons","coin_type":0}`, `{"name":"Weapons","coin_type":0},{"name":"Potions","coin_type":0}`, 1)
+	reassignedJSON := `{"kind":"shop_preview","ref":"npc:merchant","title":"Merchant","entry_count":2,"tabs":[{"name":"Potions","coin_type":0},{"name":"Weapons","coin_type":0}],"entries":[{"tab":0,"slot":0,"item_vnum":11200,"item_name":"Wooden Sword","count":1,"price":500,"stackable":false,"max_count":1},{"tab":1,"slot":0,"item_vnum":27001,"item_name":"Small Red Potion","count":1,"price":50,"stackable":true,"max_count":200,"shop_buy_price":5}]}`
+	assertJSON := func(t *testing.T, got any, want string) {
+		t.Helper()
+		encoded, err := json.Marshal(got)
+		if err != nil {
+			t.Fatal(err)
+		}
+		var actual, expected any
+		if err := json.Unmarshal(encoded, &actual); err != nil {
+			t.Fatal(err)
+		}
+		if err := json.Unmarshal([]byte(want), &expected); err != nil {
+			t.Fatal(err)
+		}
+		if !reflect.DeepEqual(actual, expected) {
+			t.Fatalf("got %s; want %s", encoded, want)
+		}
+	}
+	cases := []struct {
+		name    string
+		edit    func(*interactionstore.Definition)
+		want    string
+		changed bool
+	}{
+		{"identical", func(*interactionstore.Definition) {}, currentJSON, false},
+		{"rename", func(s *interactionstore.Definition) { s.Tabs[1].Name = "Arms" }, renamedJSON, true},
+		{"reorder", func(s *interactionstore.Definition) { s.Tabs[0], s.Tabs[1] = s.Tabs[1], s.Tabs[0] }, reorderedJSON, true},
+		{"reassign", func(s *interactionstore.Definition) { s.Catalog[0].Tab, s.Catalog[1].Tab = 1, 0 }, reassignedJSON, true},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			candidate := baseShop
+			candidate.Tabs = append([]interactionstore.MerchantCatalogTab(nil), baseShop.Tabs...)
+			candidate.Catalog = append([]interactionstore.MerchantCatalogEntry(nil), baseShop.Catalog...)
+			tc.edit(&candidate)
+			preview, err := BuildImportPreview(bundle(baseShop), bundle(candidate))
+			if err != nil {
+				t.Fatal(err)
+			}
+			if len(preview.Current.ShopCatalogs) != 1 || len(preview.Candidate.ShopCatalogs) != 1 {
+				t.Fatalf("missing catalog: %+v", preview)
+			}
+			if tc.changed && (len(preview.Deltas.ShopCatalogs) != 1 || preview.Deltas.ShopCatalogs[0].Change != "changed") {
+				t.Fatalf("missing changed delta: %+v", preview.Deltas.ShopCatalogs)
+			}
+			assertJSON(t, preview.Current.ShopCatalogs[0], currentJSON)
+			assertJSON(t, preview.Candidate.ShopCatalogs[0], tc.want)
+			if !tc.changed {
+				if len(preview.Deltas.ShopCatalogs) != 0 {
+					t.Fatalf("identical delta: %+v", preview.Deltas.ShopCatalogs)
+				}
+				return
+			}
+			if len(preview.Deltas.ShopCatalogs) != 1 || preview.Deltas.ShopCatalogs[0].Change != "changed" {
+				t.Fatalf("missing changed delta: %+v", preview.Deltas.ShopCatalogs)
+			}
+			delta := preview.Deltas.ShopCatalogs[0]
+			assertJSON(t, delta.Current, currentJSON)
+			assertJSON(t, delta.Candidate, tc.want)
+			cloned, ok := ShopCatalogDeltaByIdentity(preview.Deltas.ShopCatalogs, baseShop.Kind, baseShop.Ref)
+			if !ok {
+				t.Fatal("delta lookup failed")
+			}
+			assertJSON(t, cloned.Current, currentJSON)
+			assertJSON(t, cloned.Candidate, tc.want)
+			cloned.Current.Tabs[0].Name = "mutated"
+			*cloned.Current.Entries[0].Tab = 9
+			assertJSON(t, preview.Deltas.ShopCatalogs[0].Current, currentJSON)
+			assertJSON(t, preview.Current.ShopCatalogs[0], currentJSON)
+		})
+	}
+	flat := testMerchantCatalogDefinition()
+	preview, err := BuildImportPreview(bundle(flat), bundle(flat))
+	if err != nil {
+		t.Fatal(err)
+	}
+	flatJSON := `{"kind":"shop_preview","ref":"npc:merchant","title":"Village Merchant","entry_count":2,"entries":[{"slot":0,"item_vnum":27001,"item_name":"Small Red Potion","count":1,"price":50,"stackable":true,"max_count":200,"shop_buy_price":5},{"slot":1,"item_vnum":11200,"item_name":"Wooden Sword","count":1,"price":500,"stackable":false,"max_count":1}]}`
+	assertJSON(t, preview.Current.ShopCatalogs[0], flatJSON)
+	if len(preview.Deltas.ShopCatalogs) != 0 {
+		t.Fatalf("identical flat delta: %+v", preview.Deltas.ShopCatalogs)
+	}
+	changed := flat
+	changed.Title = "New Merchant"
+	preview, err = BuildImportPreview(bundle(flat), bundle(changed))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(preview.Deltas.ShopCatalogs) != 1 || preview.Deltas.ShopCatalogs[0].Change != "changed" {
+		t.Fatalf("flat changed delta: %+v", preview.Deltas.ShopCatalogs)
+	}
+	assertJSON(t, preview.Deltas.ShopCatalogs[0].Current, flatJSON)
+	assertJSON(t, preview.Deltas.ShopCatalogs[0].Candidate, strings.Replace(flatJSON, `"Village Merchant"`, `"New Merchant"`, 1))
+}
+
 func TestBuildImportPreviewReturnsShopCatalogDeltas(t *testing.T) {
 	redPotion := itemcatalog.Template{Vnum: 27001, Name: "Small Red Potion", Stackable: true, MaxCount: 200, ShopBuyPrice: 5}
 	woodenSword := itemcatalog.Template{Vnum: 11200, Name: "Wooden Sword", Stackable: false, MaxCount: 1}
