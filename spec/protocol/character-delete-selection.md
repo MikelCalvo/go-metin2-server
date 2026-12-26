@@ -111,6 +111,17 @@ Rules:
 - a character created afterwards in the freed slot, with the same name or another one, starts with an empty warehouse, an empty mall and no quest flags, also after the stores are reloaded from their files
 - the freed slot may be created again; when the deleted character held the highest id of the store, the next create may receive that id again, and this slice does not change the packets or the id allocation rule above
 
+## Concurrent selection sessions
+
+Within one runtime, creation and deletion serialize against each other. Before a
+stored-account delete purges or saves anything, the server reloads the account
+and compares the populated slot the session saw with the current slot by id,
+vid and exact name. An empty, different or unreadable current slot is rejected
+without writes. A valid delete uses the current roster, preserving other slots;
+the session adopts it only on success. A runtime without an account store keeps
+its existing session-local behavior. This does not serialize other mutations or
+separate processes, and does not change rollback or packet behavior.
+
 ## Scope
 
 This slice freezes:

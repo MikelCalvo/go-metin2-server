@@ -613,7 +613,7 @@ type gameRuntime struct {
 	staticStore             staticstore.Store
 	loginTicketStore        loginticket.Store
 	accountStore            accountstore.Store
-	characterCreateMu       sync.Mutex
+	characterRosterMu       sync.Mutex
 	itemStore               itemcatalog.Store
 	interactionStore        interactionstore.Store
 	questStateStore         queststate.Store
@@ -7525,8 +7525,8 @@ func newGameRuntimeWithOptionalGroundSQL(cfg config.Service, store loginticket.S
 					// character since. The create therefore starts from the
 					// account as it is stored now, under the same lock, and
 					// the session adopts that roster only after the save.
-					runtime.characterCreateMu.Lock()
-					defer runtime.characterCreateMu.Unlock()
+					runtime.characterRosterMu.Lock()
+					defer runtime.characterRosterMu.Unlock()
 					candidate := sessionTicket
 					candidate.Characters = cloneCharacters(sessionTicket.Characters)
 					if accounts != nil {
@@ -7573,7 +7573,29 @@ func newGameRuntimeWithOptionalGroundSQL(cfg config.Service, store loginticket.S
 					if !hasTicket {
 						return worldentry.DeleteResult{Accepted: false}
 					}
-					updatedCharacters, deletedIndex, ok := deleteCharacterFromTicket(accounts, sessionTicket.Login, sessionTicket.Empire, sessionTicket.Characters, packet, func(deleted loginticket.Character) (func(), error) {
+					runtime.characterRosterMu.Lock()
+					defer runtime.characterRosterMu.Unlock()
+					characters := sessionTicket.Characters
+					empire := sessionTicket.Empire
+					if accounts != nil {
+						index := int(packet.Index)
+						if index >= len(characters) || characters[index].ID == 0 {
+							return worldentry.DeleteResult{Accepted: false}
+						}
+						current, ok := loadCurrentAccountForCharacterCreate(accounts, sessionTicket.Login)
+						if !ok || index >= len(current.Characters) {
+							return worldentry.DeleteResult{Accepted: false}
+						}
+						seen, now := characters[index], current.Characters[index]
+						if now.ID == 0 || seen.ID != now.ID || seen.VID != now.VID || seen.Name != now.Name {
+							return worldentry.DeleteResult{Accepted: false}
+						}
+						characters = current.Characters
+						if current.Empire != 0 {
+							empire = current.Empire
+						}
+					}
+					updatedCharacters, deletedIndex, ok := deleteCharacterFromTicket(accounts, sessionTicket.Login, empire, characters, packet, func(deleted loginticket.Character) (func(), error) {
 						return runtime.removeDeletedCharacterDurableState(sessionTicket.Login, deleted)
 					})
 					if !ok {
