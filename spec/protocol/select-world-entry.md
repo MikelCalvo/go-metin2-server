@@ -71,6 +71,10 @@ The current project-owned selection/world-entry flow is:
 
 Character creation is all-or-nothing:
 - a create rejected by validation (occupied slot, duplicate name, invalid race) keeps its own `PLAYER_CREATE_FAILURE` type (`1` for a duplicate name, `0` otherwise) and writes nothing
+- character names are unique across all accounts, compared without regard to case: a `CHARACTER_CREATE` whose name is already held by a character of the same account or of any other account (`MkmkWar` and `mkmkwar` are the same name) answers `PLAYER_CREATE_FAILURE` type `1`, the session stays in `SELECT` with the requested slot still empty, and no account file is written or changed
+- a name is held only while its character exists: once the owner deletes that character the name is free again and another account can create it
+- when the account store can list accounts but listing them fails, the name cannot be proven free: the create is refused with `PLAYER_CREATE_FAILURE` type `0` and writes nothing; an account store that cannot list accounts has no other account to compare against
+- the name check and the account save happen as one step for the whole runtime, so two sessions creating the same name at the same time cannot both succeed
 - a create that passes validation but whose account save fails answers `PLAYER_CREATE_FAILURE` type `0`, leaves the slot empty (id `0`) in the durable account and leaves the session roster unchanged
 - after such a save failure `CHARACTER_SELECT` of that slot is rejected, the next save never persists the failed character, and repeating the same `CHARACTER_CREATE` once the store works succeeds with the same name, the same slot and the next free character id
 

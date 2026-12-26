@@ -613,6 +613,7 @@ type gameRuntime struct {
 	staticStore             staticstore.Store
 	loginTicketStore        loginticket.Store
 	accountStore            accountstore.Store
+	characterCreateMu       sync.Mutex
 	itemStore               itemcatalog.Store
 	interactionStore        interactionstore.Store
 	questStateStore         queststate.Store
@@ -7517,6 +7518,18 @@ func newGameRuntimeWithOptionalGroundSQL(cfg config.Service, store loginticket.S
 					created, failureType, ok := createCharacterInTicket(&candidate, packet, ticketEmpire(candidate))
 					if !ok {
 						return worldentry.CreateResult{Accepted: false, FailureType: failureType}
+					}
+					// Names are unique across accounts. The check and the save
+					// are one step for the whole runtime, so two sessions cannot
+					// both claim the same free name.
+					runtime.characterCreateMu.Lock()
+					defer runtime.characterCreateMu.Unlock()
+					held, checked := characterNameHeldByOtherAccount(accounts, candidate.Login, packet.Name)
+					if !checked {
+						return worldentry.CreateResult{Accepted: false, FailureType: 0}
+					}
+					if held {
+						return worldentry.CreateResult{Accepted: false, FailureType: 1}
 					}
 					if !saveAccountSnapshot(accounts, candidate.Login, candidate.Empire, candidate.Characters) {
 						return worldentry.CreateResult{Accepted: false, FailureType: 0}
@@ -15255,6 +15268,33 @@ func hasDuplicateCharacterName(characters []loginticket.Character, name string) 
 		}
 	}
 	return false
+}
+
+// characterNameHeldByOtherAccount reports whether a character of an account
+// other than login already holds name, ignoring case. checked is false when the
+// store can list accounts but listing failed: the name is then not proven free
+// and the caller must refuse the create. A store that cannot list accounts has
+// no other account to compare against.
+func characterNameHeldByOtherAccount(store accountstore.Store, login string, name string) (held bool, checked bool) {
+	lister, ok := store.(interface {
+		List() ([]accountstore.Account, error)
+	})
+	if !ok {
+		return false, true
+	}
+	accounts, err := lister.List()
+	if err != nil {
+		return false, false
+	}
+	for _, account := range accounts {
+		if strings.EqualFold(account.Login, login) {
+			continue
+		}
+		if hasDuplicateCharacterName(account.Characters, name) {
+			return true, true
+		}
+	}
+	return false, true
 }
 
 func stubCharacters() []loginticket.Character {
