@@ -771,12 +771,21 @@ func clonePlayerEntities(players []PlayerEntity) []PlayerEntity {
 	return cloned
 }
 
+func cloneSnapshotItems(items []inventory.ItemInstance) []inventory.ItemInstance {
+	cloned := append([]inventory.ItemInstance(nil), items...)
+	for i := range cloned {
+		cloned[i].Sockets = items[i].CloneSockets()
+		cloned[i].Attributes = items[i].CloneAttributes()
+	}
+	return cloned
+}
+
 func cloneCharacterSnapshot(character loginticket.Character) loginticket.Character {
 	if len(character.Inventory) > 0 {
-		character.Inventory = append([]inventory.ItemInstance(nil), character.Inventory...)
+		character.Inventory = cloneSnapshotItems(character.Inventory)
 	}
 	if len(character.Equipment) > 0 {
-		character.Equipment = append([]inventory.ItemInstance(nil), character.Equipment...)
+		character.Equipment = cloneSnapshotItems(character.Equipment)
 	}
 	if len(character.Quickslots) > 0 {
 		character.Quickslots = append([]loginticket.Quickslot(nil), character.Quickslots...)

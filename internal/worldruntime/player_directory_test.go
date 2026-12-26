@@ -7,6 +7,126 @@ import (
 	"github.com/MikelCalvo/go-metin2-server/internal/loginticket"
 )
 
+// Snapshots detach optional sockets and attributes independently per item, retaining
+// explicit zero and nil; only Register or Update may publish caller changes.
+func TestPlayerItemSnapshotIsolation(t *testing.T) {
+	for _, store := range []string{"directory", "map"} {
+		for _, stage := range []string{"register", "update"} {
+			for _, source := range []string{"input", "entity", "vid", "name", "characters"} {
+				if store == "map" && source != "input" && source != "characters" {
+					continue
+				}
+				t.Run(store+"/"+stage+"/"+source, func(t *testing.T) {
+					player := newPlayerEntity(1, entityRegistryCharacter("Alpha", 0x02040101, 1, 1100, 2100))
+					directory := NewPlayerDirectory()
+					index := NewMapIndex(NewBootstrapTopology(0))
+					register, update := directory.Register, directory.Update
+					if store == "map" {
+						register, update = index.Register, index.Update
+					}
+					makeItems := func(value int32) {
+						sockets := inventory.SocketValues{value, 2, 3}
+						attrs := inventory.AttributeValues{{Type: 1, Value: int16(value)}}
+						zeros := inventory.SocketValues{}
+						zeroAttrs := inventory.AttributeValues{}
+						items := []inventory.ItemInstance{
+							{ID: 1, Vnum: 100, Count: 1, Sockets: &sockets, Attributes: &attrs},
+							{ID: 2, Vnum: 200, Count: 2, Sockets: &zeros, Attributes: &zeroAttrs},
+							{ID: 3, Vnum: 300, Count: 3},
+						}
+						// Inputs intentionally share pointers between inventory and equipment.
+						player.Character.Inventory = append([]inventory.ItemInstance(nil), items...)
+						player.Character.Equipment = append([]inventory.ItemInstance(nil), items...)
+						player.Character.Quickslots = []loginticket.Quickslot{{Type: 1, Position: 2}}
+					}
+					makeItems(10)
+					if !register(player) {
+						t.Fatal("register failed")
+					}
+					if stage == "update" {
+						makeItems(20)
+						player.Character.Quickslots[0].Position = 3
+						if !update(player) {
+							t.Fatal("update failed")
+						}
+					}
+					wantValue, wantQuickslot := int32(10), uint8(2)
+					if stage == "update" {
+						wantValue, wantQuickslot = 20, 3
+					}
+					read := func(kind string) loginticket.Character {
+						var p PlayerEntity
+						var ok bool
+						switch kind {
+						case "entity":
+							p, ok = directory.ByEntityID(player.Entity.ID)
+						case "vid":
+							p, ok = directory.ByVID(player.Entity.VID)
+						case "name":
+							p, ok = directory.ByName(player.Entity.Name)
+						case "characters":
+							var chars []loginticket.Character
+							if store == "map" {
+								chars = index.PlayerCharacters(1)
+							} else {
+								chars = directory.PlayerCharacters()
+							}
+							if len(chars) != 1 {
+								t.Fatalf("characters: %d", len(chars))
+							}
+							return chars[0]
+						default:
+							t.Fatalf("unknown read %s", kind)
+						}
+						if !ok {
+							t.Fatalf("lookup %s failed", kind)
+						}
+						return p.Character
+					}
+					check := func(c loginticket.Character) {
+						t.Helper()
+						for _, items := range [][]inventory.ItemInstance{c.Inventory, c.Equipment} {
+							if len(items) != 3 || items[0].Vnum != 100 || items[0].Count != 1 || items[0].Sockets == nil || items[0].Attributes == nil || (*items[0].Sockets)[0] != wantValue || (*items[0].Attributes)[0] != (inventory.Attribute{Type: 1, Value: int16(wantValue)}) || items[1].Sockets == nil || *items[1].Sockets != (inventory.SocketValues{}) || items[1].Attributes == nil || *items[1].Attributes != (inventory.AttributeValues{}) || items[2].Sockets != nil || items[2].Attributes != nil {
+								t.Fatalf("item snapshot changed: %+v", items)
+							}
+						}
+						if len(c.Quickslots) != 1 || c.Quickslots[0] != (loginticket.Quickslot{Type: 1, Position: wantQuickslot}) {
+							t.Fatalf("quickslots: %+v", c.Quickslots)
+						}
+					}
+					check(read("characters"))
+					// A single returned snapshot also owns separate copies per object,
+					// even when its input pointers were shared.
+					isolated := read("characters")
+					(*isolated.Inventory[0].Sockets)[0] = 77
+					(*isolated.Inventory[0].Attributes)[0].Value = 77
+					if (*isolated.Equipment[0].Sockets)[0] != wantValue || (*isolated.Equipment[0].Attributes)[0].Value != int16(wantValue) {
+						t.Fatal("items within one snapshot share pointers")
+					}
+					c := player.Character
+					if source != "input" {
+						c = read(source)
+					}
+					for _, items := range [][]inventory.ItemInstance{c.Inventory, c.Equipment} {
+						(*items[0].Sockets)[0] = 99
+						(*items[0].Attributes)[0].Value = 99
+						(*items[1].Sockets)[0] = 99
+						(*items[1].Attributes)[0].Value = 99
+						items[0].Vnum = 999
+					}
+					c.Quickslots[0].Position = 99
+					check(read("characters"))
+					if store == "directory" {
+						for _, kind := range []string{"entity", "vid", "name"} {
+							check(read(kind))
+						}
+					}
+				})
+			}
+		}
+	}
+}
+
 func TestPlayerDirectoryLooksUpPlayersByEntityID(t *testing.T) {
 	registry := NewEntityRegistry()
 	alpha := registry.RegisterPlayer(entityRegistryCharacter("Alpha", 0x02040101, 1, 1100, 2100))
