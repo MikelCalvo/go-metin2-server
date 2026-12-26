@@ -7513,22 +7513,31 @@ func newGameRuntimeWithOptionalGroundSQL(cfg config.Service, store loginticket.S
 					// Build the new roster on a copy: the session only adopts it
 					// once the account save succeeded, so a failed save leaves
 					// the slot empty and the session exactly as it was.
+					//
+					// Names, ids and vids are unique across accounts. The
+					// listing, the name check, the id and vid assignment and
+					// the save are one step for the whole runtime, so two
+					// sessions can neither claim the same free name nor be
+					// given the same id or vid.
+					runtime.characterCreateMu.Lock()
+					defer runtime.characterCreateMu.Unlock()
 					candidate := sessionTicket
 					candidate.Characters = cloneCharacters(sessionTicket.Characters)
-					created, failureType, ok := createCharacterInTicket(&candidate, packet, ticketEmpire(candidate))
+					otherAccounts, listable, listed := listAccountsForCharacterCreate(accounts)
+					var floor characterIdentityFloor
+					if listable && listed {
+						floor = highestCharacterIdentity(otherAccounts)
+					}
+					created, failureType, ok := createCharacterInTicketAbove(&candidate, packet, ticketEmpire(candidate), floor)
 					if !ok {
 						return worldentry.CreateResult{Accepted: false, FailureType: failureType}
 					}
-					// Names are unique across accounts. The check and the save
-					// are one step for the whole runtime, so two sessions cannot
-					// both claim the same free name.
-					runtime.characterCreateMu.Lock()
-					defer runtime.characterCreateMu.Unlock()
-					held, checked := characterNameHeldByOtherAccount(accounts, candidate.Login, packet.Name)
-					if !checked {
+					// An account list that cannot be read proves neither a free
+					// name nor a free id: refuse before anything is written.
+					if listable && !listed {
 						return worldentry.CreateResult{Accepted: false, FailureType: 0}
 					}
-					if held {
+					if characterNameHeldInAccounts(otherAccounts, candidate.Login, packet.Name) {
 						return worldentry.CreateResult{Accepted: false, FailureType: 1}
 					}
 					if !saveAccountSnapshot(accounts, candidate.Login, candidate.Empire, candidate.Characters) {
@@ -15087,6 +15096,19 @@ func ticketPlayerCreateSuccessPacket(character loginticket.Character, index uint
 }
 
 func createCharacterInTicket(ticket *loginticket.Ticket, packet worldproto.CharacterCreatePacket, empire uint8) (loginticket.Character, uint8, bool) {
+	return createCharacterInTicketAbove(ticket, packet, empire, characterIdentityFloor{})
+}
+
+// characterIdentityFloor is the highest character id and vid held by any
+// existing character of any account. A new character is assigned an id and a
+// vid above both this floor and the ticket's own roster. The zero value means
+// "no other account is known": the allocation then follows the roster alone.
+type characterIdentityFloor struct {
+	id  uint32
+	vid uint32
+}
+
+func createCharacterInTicketAbove(ticket *loginticket.Ticket, packet worldproto.CharacterCreatePacket, empire uint8, floor characterIdentityFloor) (loginticket.Character, uint8, bool) {
 	if ticket == nil || packet.Index >= loginproto.PlayerCount {
 		return loginticket.Character{}, 0, false
 	}
@@ -15110,7 +15132,7 @@ func createCharacterInTicket(ticket *loginticket.Ticket, packet worldproto.Chara
 		ticket.Characters = extended
 	}
 
-	character := buildCreatedCharacter(nextCharacterID(ticket.Characters), nextCharacterVID(ticket.Characters), packet, empire)
+	character := buildCreatedCharacter(nextCharacterID(ticket.Characters, floor.id), nextCharacterVID(ticket.Characters, floor.vid), packet, empire)
 	ticket.Characters[index] = character
 	return character, 0, true
 }
@@ -15191,8 +15213,10 @@ func initialPointsForRace(race uint16) [worldproto.PointCount]int32 {
 	return points
 }
 
-func nextCharacterID(characters []loginticket.Character) uint32 {
-	var maxID uint32
+// nextCharacterID returns the id after the highest one in the roster and in
+// floorID, which is the highest id of every account.
+func nextCharacterID(characters []loginticket.Character, floorID uint32) uint32 {
+	maxID := floorID
 	for _, character := range characters {
 		if character.ID > maxID {
 			maxID = character.ID
@@ -15204,8 +15228,10 @@ func nextCharacterID(characters []loginticket.Character) uint32 {
 	return maxID + 1
 }
 
-func nextCharacterVID(characters []loginticket.Character) uint32 {
-	var maxVID uint32
+// nextCharacterVID returns the vid after the highest one in the roster and in
+// floorVID, which is the highest vid of every account.
+func nextCharacterVID(characters []loginticket.Character, floorVID uint32) uint32 {
+	maxVID := floorVID
 	for _, character := range characters {
 		if character.VID > maxVID {
 			maxVID = character.VID
@@ -15270,31 +15296,55 @@ func hasDuplicateCharacterName(characters []loginticket.Character, name string) 
 	return false
 }
 
-// characterNameHeldByOtherAccount reports whether a character of an account
-// other than login already holds name, ignoring case. checked is false when the
-// store can list accounts but listing failed: the name is then not proven free
-// and the caller must refuse the create. A store that cannot list accounts has
-// no other account to compare against.
-func characterNameHeldByOtherAccount(store accountstore.Store, login string, name string) (held bool, checked bool) {
+// listAccountsForCharacterCreate lists every account of the store for a
+// CHARACTER_CREATE. listable is false when the store cannot list accounts: it
+// then has no other account to compare against and the allocation stays per
+// account. listed is false when the store can list accounts but listing failed:
+// nothing about the other accounts is proven and the caller must refuse the
+// create.
+func listAccountsForCharacterCreate(store accountstore.Store) (accounts []accountstore.Account, listable bool, listed bool) {
 	lister, ok := store.(interface {
 		List() ([]accountstore.Account, error)
 	})
 	if !ok {
-		return false, true
+		return nil, false, false
 	}
 	accounts, err := lister.List()
 	if err != nil {
-		return false, false
+		return nil, true, false
 	}
+	return accounts, true, true
+}
+
+// highestCharacterIdentity returns the highest character id and vid held by any
+// character of any listed account.
+func highestCharacterIdentity(accounts []accountstore.Account) characterIdentityFloor {
+	var floor characterIdentityFloor
+	for _, account := range accounts {
+		for _, character := range account.Characters {
+			if character.ID > floor.id {
+				floor.id = character.ID
+			}
+			if character.VID > floor.vid {
+				floor.vid = character.VID
+			}
+		}
+	}
+	return floor
+}
+
+// characterNameHeldInAccounts reports whether a character of an account other
+// than login already holds name, ignoring case.
+func characterNameHeldInAccounts(accounts []accountstore.Account, login string, name string) bool {
 	for _, account := range accounts {
 		if strings.EqualFold(account.Login, login) {
 			continue
 		}
 		if hasDuplicateCharacterName(account.Characters, name) {
-			return true, true
+			return true
 		}
 	}
-	return false, true
+	return false
 }
 
 func stubCharacters() []loginticket.Character {
