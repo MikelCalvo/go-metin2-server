@@ -2786,6 +2786,89 @@ func TestRewardDropDeltaByVnumReturnsClonedExactDelta(t *testing.T) {
 	}
 }
 
+// Target-switch preview contract: a boolean-only change is visible in both
+// summaries and both delta views, including lookup by ref; omitted means false.
+// False retains its previous omitted JSON representation.
+func TestBuildImportPreviewTargetSwitchDelta(t *testing.T) {
+	decode := func(t *testing.T, option string) Bundle {
+		t.Helper()
+		var bundle Bundle
+		data := `{"spawn_groups":[{"ref":"practice.keep","name":"Keep Mob","map_index":42,"x":1000,"y":2000,"race_num":101,"combat_profile":"practice_mob"` + option + `}]}`
+		if err := json.Unmarshal([]byte(data), &bundle); err != nil {
+			t.Fatal(err)
+		}
+		return bundle
+	}
+	for _, tc := range []struct {
+		name, current, candidate string
+		old, next, changed       bool
+	}{
+		{"enable", `,"target_switch":false`, `,"target_switch":true`, false, true, true},
+		{"disable", `,"target_switch":true`, `,"target_switch":false`, true, false, true},
+		{"identical_true", `,"target_switch":true`, `,"target_switch":true`, true, true, false},
+		{"identical_false", `,"target_switch":false`, `,"target_switch":false`, false, false, false},
+		{"omitted_false", ``, `,"target_switch":false`, false, false, false},
+		{"false_omitted", `,"target_switch":false`, ``, false, false, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			preview, err := BuildImportPreview(decode(t, tc.current), decode(t, tc.candidate))
+			if err != nil {
+				t.Fatalf("preview: %v", err)
+			}
+			checkSummary := func(label string, summary SpawnGroupReferenceSummary, want bool) {
+				t.Helper()
+				data, err := json.Marshal(summary)
+				if err != nil {
+					t.Fatal(err)
+				}
+				var fields map[string]json.RawMessage
+				if err := json.Unmarshal(data, &fields); err != nil {
+					t.Fatal(err)
+				}
+				value, present := fields["target_switch"]
+				if want && (!present || string(value) != "true") {
+					t.Errorf("%s: expected target_switch true, got %s", label, data)
+				}
+				if !want && present {
+					t.Errorf("%s: false should be omitted, got %s", label, data)
+				}
+			}
+			if len(preview.Current.SpawnGroups) != 1 || len(preview.Candidate.SpawnGroups) != 1 {
+				t.Fatalf("missing summaries: %+v", preview)
+			}
+			checkSummary("current summary", preview.Current.SpawnGroups[0], tc.old)
+			checkSummary("candidate summary", preview.Candidate.SpawnGroups[0], tc.next)
+			if !tc.changed {
+				if len(preview.Deltas.SpawnGroups) != 0 || len(preview.Deltas.Maps) != 0 {
+					t.Errorf("unexpected deltas: %+v", preview.Deltas)
+				}
+				if _, ok := SpawnGroupDeltaByRef(preview.Deltas.SpawnGroups, "practice.keep"); ok {
+					t.Error("unexpected lookup")
+				}
+				return
+			}
+			if len(preview.Deltas.SpawnGroups) != 1 || len(preview.Deltas.Maps) != 1 || preview.Deltas.Maps[0].MapIndex != 42 || len(preview.Deltas.Maps[0].SpawnGroups) != 1 {
+				t.Fatalf("missing global or map delta: %+v", preview.Deltas)
+			}
+			want := SpawnGroupDelta{Ref: "practice.keep", Change: "changed", Current: &preview.Current.SpawnGroups[0], Candidate: &preview.Candidate.SpawnGroups[0]}
+			global, perMap := preview.Deltas.SpawnGroups[0], preview.Deltas.Maps[0].SpawnGroups[0]
+			if !reflect.DeepEqual(global, want) || !reflect.DeepEqual(perMap, want) {
+				t.Errorf("deltas: global=%+v map=%+v want=%+v", global, perMap, want)
+			}
+			for _, deltas := range [][]SpawnGroupDelta{preview.Deltas.SpawnGroups, preview.Deltas.Maps[0].SpawnGroups} {
+				got, ok := SpawnGroupDeltaByRef(deltas, "practice.keep")
+				if !ok || !reflect.DeepEqual(got, want) {
+					t.Errorf("lookup: got=%+v ok=%v want=%+v", got, ok, want)
+				}
+				if got.Current != nil && got.Candidate != nil {
+					checkSummary("delta current", *got.Current, tc.old)
+					checkSummary("delta candidate", *got.Candidate, tc.next)
+				}
+			}
+		})
+	}
+}
+
 func TestBuildImportPreviewReturnsSpawnGroupDeltas(t *testing.T) {
 	redPotion := itemcatalog.Template{Vnum: 27001, Name: "Small Red Potion", Stackable: true, MaxCount: 200, ShopBuyPrice: 5}
 	bluePotion := itemcatalog.Template{Vnum: 27002, Name: "Small Blue Potion", Stackable: true, MaxCount: 200, ShopBuyPrice: 7}

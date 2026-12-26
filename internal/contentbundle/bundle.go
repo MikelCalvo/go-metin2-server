@@ -616,6 +616,7 @@ type SpawnGroupReferenceSummary struct {
 	Y                int32                   `json:"y"`
 	RaceNum          uint32                  `json:"race_num"`
 	CombatProfile    string                  `json:"combat_profile"`
+	TargetSwitch     bool                    `json:"target_switch,omitempty"`
 	RewardExperience uint64                  `json:"reward_experience,omitempty"`
 	RewardGold       uint64                  `json:"reward_gold,omitempty"`
 	RewardDropVnums  []uint32                `json:"reward_drop_vnums,omitempty"`
@@ -3454,6 +3455,7 @@ func Summarize(bundle Bundle) (Summary, error) {
 			Y:                spawnGroup.Y,
 			RaceNum:          spawnGroup.RaceNum,
 			CombatProfile:    spawnGroup.CombatProfile,
+			TargetSwitch:     spawnGroup.TargetSwitch,
 			RewardExperience: spawnGroup.RewardExperience,
 			RewardGold:       spawnGroup.RewardGold,
 			RewardDropVnums:  cloneUint32s(spawnGroup.RewardDropVnums),
