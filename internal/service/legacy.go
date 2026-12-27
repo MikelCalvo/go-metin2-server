@@ -58,29 +58,37 @@ func ServeLegacy(ctx context.Context, listener net.Listener, logger *slog.Logger
 
 	defer listener.Close()
 	tracker := newConnTracker()
+	stopWatch := make(chan struct{})
+	watchDone := make(chan struct{})
 
 	go func() {
-		<-ctx.Done()
-		_ = listener.Close()
+		defer close(watchDone)
+		select {
+		case <-ctx.Done():
+			_ = listener.Close()
+		case <-stopWatch:
+		}
+	}()
+	defer func() {
+		close(stopWatch)
+		<-watchDone
 		tracker.closeAll()
+		tracker.wait()
 	}()
 
 	for {
 		conn, err := listener.Accept()
 		if err != nil {
 			if ctx.Err() != nil || errors.Is(err, net.ErrClosed) {
-				tracker.wait()
 				return nil
 			}
-			tracker.closeAll()
-			tracker.wait()
 			return fmt.Errorf("accept legacy tcp: %w", err)
 		}
 
 		tracker.add(conn)
 		go func(conn net.Conn) {
-			defer conn.Close()
 			defer tracker.done(conn)
+			defer conn.Close()
 
 			if err := serveLegacyConn(ctx, conn, logger, newSession()); err != nil && logger != nil {
 				logger.Warn("legacy session closed with error", "remote_addr", conn.RemoteAddr().String(), "err", err)

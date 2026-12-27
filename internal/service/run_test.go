@@ -11,6 +11,7 @@ import (
 	"net/http"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -177,6 +178,145 @@ func TestServeLegacyClosesActiveConnectionsBeforeReturning(t *testing.T) {
 
 	expectConnectionClose(t, conn)
 }
+
+// Shutdown contract: every Accept-loop exit closes all active sockets and waits
+// for each flow's Close, exactly once. ErrClosed and cancellation return nil;
+// other Accept errors remain wrapped. Closing the listener needs no cancellation.
+func TestServeLegacyAcceptExitCleansSessions(t *testing.T) {
+	acceptErr := errors.New("injected accept error")
+	for _, tc := range []struct {
+		name        string
+		connections int
+		trigger     string
+	}{
+		{"external listener close", 1, "close"},
+		{"accept error", 1, "error"},
+		{"cancel multiple", 2, "cancel"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			listener, err := net.Listen("tcp", "127.0.0.1:0")
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer listener.Close()
+			ctx, cancel := context.WithCancel(context.Background())
+			defer cancel()
+			var serving net.Listener = listener
+			var failing *failAfterAcceptListener
+			if tc.trigger == "error" {
+				failing = &failAfterAcceptListener{Listener: listener, fail: make(chan struct{}), err: acceptErr}
+				serving = failing
+			}
+			flows := make(chan *countingCloseFlow, tc.connections)
+			errCh := make(chan error, 1)
+			go func() {
+				errCh <- ServeLegacy(ctx, serving, nil, func() SessionFlow {
+					f := &countingCloseFlow{closing: make(chan struct{}), release: make(chan struct{})}
+					flows <- f
+					return f
+				})
+			}()
+			var conns []net.Conn
+			var active []*countingCloseFlow
+			defer func() {
+				for _, f := range active {
+					f.unblock()
+				}
+				for _, conn := range conns {
+					_ = conn.Close()
+				}
+			}()
+			for i := 0; i < tc.connections; i++ {
+				conn, err := net.Dial("tcp", listener.Addr().String())
+				if err != nil {
+					t.Fatal(err)
+				}
+				conns = append(conns, conn)
+				start := readFrame(t, conn)
+				if start.Header != testHeaderStart {
+					t.Fatalf("unexpected start: %v", start)
+				}
+				active = append(active, <-flows)
+			}
+			switch tc.trigger {
+			case "close":
+				if err := listener.Close(); err != nil {
+					t.Fatal(err)
+				}
+			case "error":
+				close(failing.fail)
+			case "cancel":
+				cancel()
+			}
+			for _, f := range active {
+				select {
+				case <-f.closing:
+				case <-time.After(2 * time.Second):
+					t.Fatal("flow Close not called after Accept exit")
+				}
+			}
+			select {
+			case err := <-errCh:
+				t.Fatalf("returned before flow Close completed: %v", err)
+			default:
+			}
+			for _, f := range active {
+				f.unblock()
+			}
+			select {
+			case err := <-errCh:
+				if tc.trigger == "error" {
+					if !errors.Is(err, acceptErr) || !strings.Contains(err.Error(), "accept legacy tcp") {
+						t.Fatalf("unexpected error: %v", err)
+					}
+				} else if err != nil {
+					t.Fatalf("unexpected error: %v", err)
+				}
+			case <-time.After(2 * time.Second):
+				t.Fatal("ServeLegacy did not return")
+			}
+			for i, conn := range conns {
+				expectConnectionClose(t, conn)
+				if n := active[i].calls.Load(); n != 1 {
+					t.Fatalf("flow Close called %d times", n)
+				}
+			}
+		})
+	}
+}
+
+type failAfterAcceptListener struct {
+	net.Listener
+	fail     chan struct{}
+	err      error
+	accepted bool
+}
+
+func (l *failAfterAcceptListener) Accept() (net.Conn, error) {
+	if !l.accepted {
+		l.accepted = true
+		return l.Listener.Accept()
+	}
+	<-l.fail
+	return nil, l.err
+}
+
+type countingCloseFlow struct {
+	testSessionFlow
+	calls   atomic.Int32
+	closing chan struct{}
+	release chan struct{}
+	once    sync.Once
+}
+
+func (f *countingCloseFlow) Close() error {
+	if f.calls.Add(1) == 1 {
+		close(f.closing)
+	}
+	<-f.release
+	return nil
+}
+func (f *countingCloseFlow) unblock() { f.once.Do(func() { close(f.release) }) }
 
 func TestRunStartsOpsAndLegacyServers(t *testing.T) {
 	pprofAddr := reserveLocalAddr(t)
