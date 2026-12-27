@@ -7319,9 +7319,9 @@ func newGameRuntimeWithOptionalGroundSQL(cfg config.Service, store loginticket.S
 						return nil, false
 					}
 				}
-				pickupResult, ok := ownerRuntime.PickupGroundItem(rewardPickupItemForReceiver(ownerRuntime, vid, pickup.Item), pickup.Item.Slot, pickupMaxCount)
+				pickupResult, ok := ownerRuntime.PickupGroundItem(pickupItemForReceiver(ownerRuntime, vid, pickup.Item), pickup.Item.Slot, pickupMaxCount)
 				if !ok {
-					collectorResult, collectorOK := selectedPlayer.PickupGroundItem(rewardPickupItemForReceiver(selectedPlayer, vid, pickup.Item), pickup.Item.Slot, pickupMaxCount)
+					collectorResult, collectorOK := selectedPlayer.PickupGroundItem(pickupItemForReceiver(selectedPlayer, vid, pickup.Item), pickup.Item.Slot, pickupMaxCount)
 					if !collectorOK {
 						frames := [][]byte{chatproto.EncodeChatDelivery(chatproto.ChatDeliveryPacket{Type: chatproto.ChatTypeInfo, VID: 0, Empire: 0, Message: itemPickupInventoryFullInfoMessage})}
 						frames = prependExchangeCloseFrame(frames)
@@ -7413,7 +7413,7 @@ func newGameRuntimeWithOptionalGroundSQL(cfg config.Service, store loginticket.S
 					return nil, false
 				}
 			}
-			pickupResult, ok := selectedPlayer.PickupGroundItem(rewardPickupItemForReceiver(selectedPlayer, vid, pickup.Item), pickup.Item.Slot, pickupMaxCount)
+			pickupResult, ok := selectedPlayer.PickupGroundItem(pickupItemForReceiver(selectedPlayer, vid, pickup.Item), pickup.Item.Slot, pickupMaxCount)
 			if !ok {
 				frames := [][]byte{chatproto.EncodeChatDelivery(chatproto.ChatDeliveryPacket{Type: chatproto.ChatTypeInfo, VID: 0, Empire: 0, Message: itemPickupInventoryFullInfoMessage})}
 				frames = prependExchangeCloseFrame(frames)
@@ -14304,16 +14304,11 @@ func carriedInventoryItemForSlot(character loginticket.Character, slot inventory
 	return inventory.ItemInstance{}, false
 }
 
-// rewardPickupItemForReceiver gives a kill-reward handle a fresh instance
-// identity when the receiver already carries or wears an item with the same id.
-// Kill-reward handles derive their item id from the ground VID
-// (bootstrapRewardGroundItemVID), which is deterministic per killer, vnum and
-// drop index, so a repeated reward or a saved item can collide with it. Only
-// handles whose item id equals their ground VID are touched; the ground VID and
-// its registration collision policy stay unchanged, and player.PickupGroundItem
-// keeps rejecting a duplicate id for every other caller.
-func rewardPickupItemForReceiver(receiver *player.Runtime, groundVID uint32, item inventory.ItemInstance) inventory.ItemInstance {
-	if receiver == nil || groundVID == 0 || item.ID == 0 || item.ID != uint64(groundVID) {
+// pickupItemForReceiver assigns a receiver-local identity on collision for any
+// ground item. The ground VID and stored handle are unchanged, and the player
+// primitive continues to reject duplicate identities for its other callers.
+func pickupItemForReceiver(receiver *player.Runtime, groundVID uint32, item inventory.ItemInstance) inventory.ItemInstance {
+	if receiver == nil || groundVID == 0 || item.ID == 0 {
 		return item
 	}
 	collides := false
@@ -14336,7 +14331,19 @@ func rewardPickupItemForReceiver(receiver *player.Runtime, groundVID uint32, ite
 	}
 	nextID := nextCarriedSplitItemID(receiver)
 	if nextID == 0 {
-		return item
+		// The maximum identity may be occupied even though lower identities are free.
+		used := make(map[uint64]bool)
+		for _, carried := range receiver.LiveInventory() {
+			used[carried.ID] = true
+		}
+		for _, worn := range receiver.LiveEquipment() {
+			used[worn.ID] = true
+		}
+		for nextID = 1; used[nextID]; nextID++ {
+			if nextID == ^uint64(0) {
+				return item
+			}
+		}
 	}
 	item.ID = nextID
 	return item
