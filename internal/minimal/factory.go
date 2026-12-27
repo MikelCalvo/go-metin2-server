@@ -9386,7 +9386,7 @@ func newGameRuntimeWithOptionalGroundSQL(cfg config.Service, store loginticket.S
 						return gameflow.SafeboxCheckoutResult{Accepted: false}
 					}
 					previousSelected := selectedPlayer.LiveCharacter()
-					checkout, ok := selectedPlayer.SafeboxCheckoutItem(destination, safeboxItem, template)
+					checkout, ok := selectedPlayer.SafeboxCheckoutItem(destination, storageCheckoutItemForReceiver(selectedPlayer, destination, safeboxItem, activeSafeboxItems), template)
 					if !ok {
 						return gameflow.SafeboxCheckoutResult{Accepted: false}
 					}
@@ -9605,7 +9605,7 @@ func newGameRuntimeWithOptionalGroundSQL(cfg config.Service, store loginticket.S
 						return gameflow.MallCheckoutResult{Accepted: false}
 					}
 					previousSelected := selectedPlayer.LiveCharacter()
-					checkout, ok := selectedPlayer.SafeboxCheckoutItem(destination, mallItem, template)
+					checkout, ok := selectedPlayer.SafeboxCheckoutItem(destination, storageCheckoutItemForReceiver(selectedPlayer, destination, mallItem, activeMallItems), template)
 					if !ok {
 						return gameflow.MallCheckoutResult{Accepted: false}
 					}
@@ -14338,6 +14338,64 @@ func pickupItemForReceiver(receiver *player.Runtime, groundVID uint32, item inve
 		}
 		for _, worn := range receiver.LiveEquipment() {
 			used[worn.ID] = true
+		}
+		for nextID = 1; used[nextID]; nextID++ {
+			if nextID == ^uint64(0) {
+				return item
+			}
+		}
+	}
+	item.ID = nextID
+	return item
+}
+
+// storageCheckoutItemForReceiver gives a safebox or mall cell a fresh instance
+// identity when it is checked out into an empty carried cell while the receiver
+// already carries or wears an item with the stored identity (for example after
+// an emptied inventory reassigned it). The fresh identity is the highest one
+// across the carried inventory, equipment and the opened cells plus one, as for
+// the partial safebox split; when that maximum is unavailable the lowest
+// identity free in all three is used. A compatible merge, an occupied
+// destination, or a stored identity without collision keep the item untouched,
+// and player.SafeboxCheckoutItem keeps rejecting a duplicate identity for any
+// other caller. When no free identity exists the item is returned unchanged so
+// the primitive rejects it without mutation.
+func storageCheckoutItemForReceiver(receiver *player.Runtime, destination inventory.SlotIndex, item inventory.ItemInstance, openCells map[uint8]inventory.ItemInstance) inventory.ItemInstance {
+	if receiver == nil || item.ID == 0 {
+		return item
+	}
+	carried := receiver.LiveInventory()
+	worn := receiver.LiveEquipment()
+	for _, existing := range carried {
+		if !existing.Equipped && existing.Slot == destination {
+			return item
+		}
+	}
+	collides := false
+	for _, existing := range carried {
+		if existing.ID == item.ID {
+			collides = true
+		}
+	}
+	for _, existing := range worn {
+		if existing.ID == item.ID {
+			collides = true
+		}
+	}
+	if !collides {
+		return item
+	}
+	nextID := nextSafeboxSplitItemID(receiver, openCells)
+	if nextID == 0 {
+		used := make(map[uint64]bool)
+		for _, existing := range carried {
+			used[existing.ID] = true
+		}
+		for _, existing := range worn {
+			used[existing.ID] = true
+		}
+		for _, existing := range openCells {
+			used[existing.ID] = true
 		}
 		for nextID = 1; used[nextID]; nextID++ {
 			if nextID == ^uint64(0) {
