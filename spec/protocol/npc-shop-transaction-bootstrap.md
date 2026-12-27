@@ -478,6 +478,19 @@ Guest `CG::SHOP BUY` while browsing an already-open private shop is now owned:
 
 See `docs/plans/2026-08-24-myshop-guest-buy-mutation-contract-freeze.md`, `docs/plans/2026-08-24-myshop-guest-buy-multi-guest-update-item-fanout.md`, and `docs/plans/2026-08-25-myshop-guest-sell-while-browsing-fail-closed.md`.
 
+#### Private-shop buy identity exception
+
+Item identities are only unique within one character, so the identity of a stack listed in a private shop can already be used by something the buying guest carries or wears (for example two characters that each hold their first item both own identity 1). The guest buy used to fail closed in that case, with no frames and no debit, because the guest placement could not tell the two items apart. The runtime now resolves the collision before placing the stack:
+
+- When the listed stack's identity already appears in the guest's live inventory or equipment, the buy is not rejected. It completes with a fresh free identity allocated as for the other partial-identity paths: the highest identity in the guest's live inventory and equipment plus one. When that maximum is unavailable because an identity at the largest value is in use, the lowest identity free in the guest's inventory and equipment is used. Only the guest's identities are consulted; the host loses the stack, so its identities do not constrain the fresh one.
+- The accepted buy keeps the ordinary burst: the guest receives `ITEM_SET` for the new cell, the gold `PLAYER_POINT_CHANGE` debit and `UPDATE_ITEM` with `vnum = 0` for the sold display slot; the host receives `ITEM_DEL` and the gold credit. Reloaded accounts show no repeated identity for either character, and what the guest already carried or wore keeps its identity, cell and count. Presence-aware sockets and attributes of the listed stack carry over to the placed stack as before.
+- A collision with a worn guest item is resolved the same way as a collision with a carried one.
+- A compatible same-`vnum` guest stack that can absorb the whole count still merges it: the guest receives `ITEM_UPDATE`, the merged stack keeps the guest's identity with the summed count, and the listed identity is not stored. When a merge absorbs only part of the count, the remainder is placed in a free cell under the fresh identity.
+- Without a collision the stack keeps its current identity, exactly as before.
+- Everything else stays fail-closed with no frames and no live or saved mutation, and the private shop stays open with the stack listed: the lack of any free identity (the stack is then left unchanged, so a placement into a new cell is still refused when the guest account is saved, while a merge that absorbs the whole count stores no identity and is unaffected), and a failure to save either account (the guest account is restored when the host save fails). The current bare `GC::SHOP NOT_ENOUGH_MONEY`, `GC::SHOP INVENTORY_FULL` and sold-out / invalid-position answers are unchanged. The exchange finalize identity rejection and `player.PickupGroundItem` keep rejecting a duplicate identity for every other caller.
+
+This exception is frozen by `TestGameRuntimeMyShopGuestBuyReusedIdentityVariants`, `TestGameRuntimeMyShopGuestBuyReusedIdentityFailsClosed`, `TestGameRuntimeMyShopGuestBuyReusedIdentityKeepsAnswers` and `TestMyShopGuestBuyIdentityAllocatorBounds`.
+
 ### Frozen `GC::ITEM_UPDATE` codec seam
 
 The legacy client handles `GC::ITEM_UPDATE` as a count/socket/attribute refresh for an already-known item cell.

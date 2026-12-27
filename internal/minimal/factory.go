@@ -12166,8 +12166,10 @@ func applyMyShopGuestBuy(
 	updatedGuest := cloneExchangeCharacter(plan.Guest)
 	guestInventory := append([]inventory.ItemInstance(nil), updatedGuest.Inventory...)
 	guestBeforePlace := append([]inventory.ItemInstance(nil), guestInventory...)
+	// Item identities are only unique per character: a listed identity the guest
+	// already carries or wears is replaced by a fresh one for the placed stack.
 	display := exchangeDisplayedItem{
-		ItemID: plan.Item.ID,
+		ItemID: myShopGuestBuyItemForGuest(updatedGuest, plan.Item).ID,
 		Vnum:   plan.Item.Vnum,
 		Count:  plan.Item.Count,
 		Slot:   plan.Item.Slot,
@@ -14483,6 +14485,63 @@ func giveWholeStackItemWithIdentityLimit(selectedPlayer *player.Runtime, peer lo
 				maxID = existing.ID
 			}
 		}
+	}
+	if maxID < limit {
+		item.ID = maxID + 1
+		return item
+	}
+	// The scan stops at the first free identity, so it visits at most one more
+	// identity than the lists hold.
+	for id := uint64(1); id <= limit; id++ {
+		if !used[id] {
+			item.ID = id
+			return item
+		}
+		if id == limit {
+			break
+		}
+	}
+	return item
+}
+
+// myShopGuestBuyItemForGuest gives a private-shop purchase a fresh instance
+// identity when the buying guest already carries or wears an item with the
+// listed identity. Identities are only unique per character, so the host and
+// the guest can each hold their first item under the same identity. Without a
+// collision the item keeps its identity. The fresh identity sits above the
+// guest's carried inventory and equipment, the only identities that constrain
+// it because the host gives the stack up; when that maximum is unavailable the
+// lowest identity free in both lists is used. A compatible merge that absorbs
+// the whole count never stores the identity, so it is unaffected. When no free
+// identity exists the item is returned unchanged, so the guest account save,
+// which keeps rejecting a duplicate identity, refuses the buy without mutation.
+func myShopGuestBuyItemForGuest(guest loginticket.Character, item inventory.ItemInstance) inventory.ItemInstance {
+	return myShopGuestBuyItemWithIdentityLimit(guest, item, ^uint64(0))
+}
+
+// myShopGuestBuyItemWithIdentityLimit is myShopGuestBuyItemForGuest with an
+// explicit largest usable identity so the exhausted case can be exercised
+// without filling the 64-bit identity space.
+func myShopGuestBuyItemWithIdentityLimit(guest loginticket.Character, item inventory.ItemInstance, limit uint64) inventory.ItemInstance {
+	if item.ID == 0 {
+		return item
+	}
+	collides := false
+	used := make(map[uint64]bool)
+	var maxID uint64
+	for _, list := range [][]inventory.ItemInstance{guest.Inventory, guest.Equipment} {
+		for _, existing := range list {
+			if existing.ID == item.ID {
+				collides = true
+			}
+			used[existing.ID] = true
+			if existing.ID > maxID {
+				maxID = existing.ID
+			}
+		}
+	}
+	if !collides {
+		return item
 	}
 	if maxID < limit {
 		item.ID = maxID + 1
