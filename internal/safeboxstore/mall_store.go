@@ -308,7 +308,6 @@ func normalizeMallCharacterRow(row MallCharacterRow) MallCharacterRow {
 
 func validateMallSnapshot(snapshot MallSnapshot) error {
 	seenCharacters := make(map[string]struct{}, len(snapshot.Characters))
-	seenItemIDs := make(map[uint64]struct{})
 	for _, row := range snapshot.Characters {
 		row = normalizeMallCharacterRow(row)
 		if !validLogin(row.Login) || row.CharacterID == 0 {
@@ -320,6 +319,8 @@ func validateMallSnapshot(snapshot MallSnapshot) error {
 		}
 		seenCharacters[key] = struct{}{}
 		seenCells := make(map[uint8]struct{}, len(row.Cells))
+		// Item identities are unique inside one character, not across characters.
+		seenItemIDs := make(map[uint64]struct{}, len(row.Cells))
 		for _, cell := range row.Cells {
 			if cell.Cell >= MaxDurableCellExclusive {
 				return ErrInvalidSnapshot

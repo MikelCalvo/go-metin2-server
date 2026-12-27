@@ -183,3 +183,59 @@ func TestMallFileStoreRejectsNonZeroSocketsWithoutHasSockets(t *testing.T) {
 		t.Fatalf("expected mall snapshot error context, got %v", err)
 	}
 }
+
+func TestMallFileStoreAcceptsSameItemIdentityAcrossCharacters(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "mall", "mall.json")
+	store := NewMallFileStore(path)
+	input := MallSnapshot{Characters: []MallCharacterRow{
+		{Login: "owner-one", CharacterID: 42, Cells: []Cell{{Cell: 0, ID: 1, Vnum: 27001, Count: 3}}},
+		{Login: "owner-one", CharacterID: 43, Cells: []Cell{{Cell: 0, ID: 1, Vnum: 27001, Count: 5}, {Cell: 2, ID: 2, Vnum: 27002, Count: 1}}},
+	}}
+	if err := store.Save(input); err != nil {
+		t.Fatalf("save same identity under two mall characters: %v", err)
+	}
+	loaded, err := store.Load()
+	if err != nil {
+		t.Fatalf("load same identity under two mall characters: %v", err)
+	}
+	if !reflect.DeepEqual(loaded, input) {
+		t.Fatalf("unexpected loaded mall snapshot:\n got: %#v\nwant: %#v", loaded, input)
+	}
+	if first := MallCharacterCells(loaded, "owner-one", 42); len(first) != 1 || first[0].ID != 1 || first[0].Count != 3 {
+		t.Fatalf("first mall character cells: %#v", first)
+	}
+	if second := MallCharacterCells(loaded, "owner-one", 43); len(second) != 2 || second[0].ID != 1 || second[0].Count != 5 || second[2].ID != 2 {
+		t.Fatalf("second mall character cells: %#v", second)
+	}
+}
+
+func TestMallFileStoreRejectsSameItemIdentityWithinCharacter(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "mall", "mall.json")
+	store := NewMallFileStore(path)
+	bad := MallSnapshot{Characters: []MallCharacterRow{
+		{Login: "owner-one", CharacterID: 42, Cells: []Cell{{Cell: 0, ID: 1, Vnum: 27001, Count: 3}, {Cell: 1, ID: 1, Vnum: 27002, Count: 1}}},
+	}}
+	if err := store.Save(bad); !errors.Is(err, ErrInvalidSnapshot) {
+		t.Fatalf("expected ErrInvalidSnapshot for a repeated identity inside one mall character, got %v", err)
+	}
+	if _, err := os.Stat(path); !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("rejected mall snapshot must not create the store file, stat err=%v", err)
+	}
+	mixed := MallSnapshot{Characters: []MallCharacterRow{
+		{Login: "owner-one", CharacterID: 42, Cells: []Cell{{Cell: 0, ID: 1, Vnum: 27001, Count: 3}}},
+		{Login: "owner-one", CharacterID: 43, Cells: []Cell{{Cell: 0, ID: 7, Vnum: 27001, Count: 3}, {Cell: 1, ID: 7, Vnum: 27002, Count: 1}}},
+	}}
+	if err := store.Save(mixed); !errors.Is(err, ErrInvalidSnapshot) {
+		t.Fatalf("expected ErrInvalidSnapshot when only the second mall character repeats an identity, got %v", err)
+	}
+	body := `{"characters":[{"login":"owner","character_id":1,"cells":[{"cell":0,"id":1,"vnum":10,"count":1},{"cell":1,"id":1,"vnum":10,"count":1}]}]}`
+	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
+		t.Fatalf("mkdir mall dir: %v", err)
+	}
+	if err := os.WriteFile(path, []byte(body), 0o644); err != nil {
+		t.Fatalf("write repeated identity mall snapshot: %v", err)
+	}
+	if _, err := store.Load(); !errors.Is(err, ErrInvalidSnapshot) {
+		t.Fatalf("expected ErrInvalidSnapshot on load for a repeated identity inside one mall character, got %v", err)
+	}
+}
