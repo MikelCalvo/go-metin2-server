@@ -11981,6 +11981,9 @@ func applyVisiblePlayerItemGive(
 		transferred, ok = partialDroppedGroundItem(source, nextID, count)
 	} else {
 		transferred, ok = droppedInventoryItem(previousGiver, slot, count)
+		if ok {
+			transferred = giveWholeStackItemForReceiver(selectedPlayer, peerCharacter, transferred)
+		}
 	}
 	if !ok {
 		return nil, false
@@ -14434,6 +14437,69 @@ func nextGiveSplitItemID(selectedPlayer *player.Runtime, peer loginticket.Charac
 		raise(item.ID)
 	}
 	return nextID
+}
+
+// giveWholeStackItemForReceiver gives a whole-stack ITEM_GIVE a fresh instance
+// identity when the recipient already carries or wears an item with the same
+// identity. Identities are only unique per character, so two characters can
+// each hold their first item under the same identity. Without a collision the
+// item keeps its identity. The fresh identity sits above the giver and the
+// recipient live bag and equipment (as for the partial split); when that
+// maximum is unavailable the lowest identity free in all four lists is used.
+// When no free identity exists the item is returned unchanged, so the
+// player.PickupGroundItem primitive, which keeps rejecting a duplicate
+// identity for every other caller, rejects the give without mutation.
+func giveWholeStackItemForReceiver(selectedPlayer *player.Runtime, peer loginticket.Character, item inventory.ItemInstance) inventory.ItemInstance {
+	return giveWholeStackItemWithIdentityLimit(selectedPlayer, peer, item, ^uint64(0))
+}
+
+// giveWholeStackItemWithIdentityLimit is giveWholeStackItemForReceiver with an
+// explicit largest usable identity so the exhausted case can be exercised
+// without filling the 64-bit identity space.
+func giveWholeStackItemWithIdentityLimit(selectedPlayer *player.Runtime, peer loginticket.Character, item inventory.ItemInstance, limit uint64) inventory.ItemInstance {
+	if selectedPlayer == nil || item.ID == 0 {
+		return item
+	}
+	collides := false
+	for _, existing := range peer.Inventory {
+		if existing.ID == item.ID {
+			collides = true
+		}
+	}
+	for _, existing := range peer.Equipment {
+		if existing.ID == item.ID {
+			collides = true
+		}
+	}
+	if !collides {
+		return item
+	}
+	used := make(map[uint64]bool)
+	var maxID uint64
+	for _, list := range [][]inventory.ItemInstance{selectedPlayer.LiveInventory(), selectedPlayer.LiveEquipment(), peer.Inventory, peer.Equipment} {
+		for _, existing := range list {
+			used[existing.ID] = true
+			if existing.ID > maxID {
+				maxID = existing.ID
+			}
+		}
+	}
+	if maxID < limit {
+		item.ID = maxID + 1
+		return item
+	}
+	// The scan stops at the first free identity, so it visits at most one more
+	// identity than the lists hold.
+	for id := uint64(1); id <= limit; id++ {
+		if !used[id] {
+			item.ID = id
+			return item
+		}
+		if id == limit {
+			break
+		}
+	}
+	return item
 }
 
 // nextCarriedSplitItemID allocates the next item identity from the selected
