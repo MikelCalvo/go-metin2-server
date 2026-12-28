@@ -9325,6 +9325,12 @@ func newGameRuntimeWithOptionalGroundSQL(cfg config.Service, store loginticket.S
 					if !ok {
 						return gameflow.SafeboxCheckinResult{Accepted: false}
 					}
+					checkin.Item, ok = safeboxCheckinItemForStorage(selectedPlayer, checkin.Item, activeSafeboxItems)
+					if !ok {
+						selectedPlayer.ApplyPersistedSnapshot(previousSelected)
+						refreshLiveCharacterRegistration()
+						return gameflow.SafeboxCheckinResult{Accepted: false}
+					}
 					safeboxFrame, err := encodeBootstrapSafeboxSetFrame(itemproto.Position{WindowType: itemproto.WindowSafebox, Cell: uint16(packet.SafeSlot)}, checkin.Item, runtime.itemTemplates)
 					if err != nil {
 						selectedPlayer.ApplyPersistedSnapshot(previousSelected)
@@ -14350,6 +14356,55 @@ func pickupItemForReceiver(receiver *player.Runtime, groundVID uint32, item inve
 	}
 	item.ID = nextID
 	return item
+}
+
+// safeboxCheckinItemForStorage avoids repeated identities within the opened
+// character's safebox. The player has already removed the whole carried stack;
+// other carried items, equipment and all opened cells reserve their identities.
+// A collision alone causes reassignment, preserving all other instance data.
+func safeboxCheckinItemForStorage(receiver *player.Runtime, item inventory.ItemInstance, openCells map[uint8]inventory.ItemInstance) (inventory.ItemInstance, bool) {
+	if receiver == nil || item.ID == 0 {
+		return item, false
+	}
+	collides := false
+	for _, existing := range openCells {
+		if existing.ID == item.ID {
+			collides = true
+			break
+		}
+	}
+	if !collides {
+		return item, true
+	}
+	nextID := nextSafeboxSplitItemID(receiver, openCells)
+	if nextID == 0 {
+		used := make(map[uint64]bool)
+		for _, existing := range receiver.LiveInventory() {
+			used[existing.ID] = true
+		}
+		for _, existing := range receiver.LiveEquipment() {
+			used[existing.ID] = true
+		}
+		for _, existing := range openCells {
+			used[existing.ID] = true
+		}
+		nextID = lowestFreeSafeboxCheckinID(used, ^uint64(0))
+		if nextID == 0 {
+			return item, false
+		}
+	}
+	item.ID = nextID
+	return item, true
+}
+
+// A limit makes the exhaustion case testable without constructing all uint64 IDs.
+func lowestFreeSafeboxCheckinID(used map[uint64]bool, limit uint64) uint64 {
+	for id := uint64(1); id <= limit && id != 0; id++ {
+		if !used[id] {
+			return id
+		}
+	}
+	return 0
 }
 
 // storageCheckoutItemForReceiver gives a safebox or mall cell a fresh instance
