@@ -10357,6 +10357,20 @@ func newGameRuntimeWithOptionalGroundSQL(cfg config.Service, store loginticket.S
 								return gameflow.InteractionResult{Accepted: true, Frames: frames}
 							}
 						}
+						if len(consumeRequirements) > 0 {
+							if failure := selectedPlayer.ValidateCarriedItemConsume(consumeRequirements); failure != "" {
+								if failure != player.CarriedItemConsumeFailureInsufficientMaterials {
+									return gameflow.InteractionResult{Accepted: false}
+								}
+								failureDelivery := staticActorInteractionFailureDelivery(staticActorInteractionFailureQuestInsufficientMaterials)
+								if failureDelivery == nil {
+									return gameflow.InteractionResult{Accepted: false}
+								}
+								markInteractionCooldown(packet.TargetVID)
+								frames := prependMerchantCloseFrame([][]byte{chatproto.EncodeChatDelivery(*failureDelivery)})
+								return gameflow.InteractionResult{Accepted: true, Frames: frames}
+							}
+						}
 						if rewardGold != 0 {
 							goldAfterConsume := previousSelected.Gold - consumeGold
 							if goldAfterConsume > uint64(math.MaxInt32) || goldAfterConsume > uint64(math.MaxInt32)-rewardGold {
@@ -10377,20 +10391,6 @@ func newGameRuntimeWithOptionalGroundSQL(cfg config.Service, store loginticket.S
 							nextExperience := experienceAfterConsume + int64(rewardExperience)
 							if nextExperience > math.MaxInt32 {
 								failureDelivery := staticActorInteractionFailureDelivery(staticActorInteractionFailureQuestRewardExperienceOverflow)
-								if failureDelivery == nil {
-									return gameflow.InteractionResult{Accepted: false}
-								}
-								markInteractionCooldown(packet.TargetVID)
-								frames := prependMerchantCloseFrame([][]byte{chatproto.EncodeChatDelivery(*failureDelivery)})
-								return gameflow.InteractionResult{Accepted: true, Frames: frames}
-							}
-						}
-						if len(consumeRequirements) > 0 {
-							if failure := selectedPlayer.ValidateCarriedItemConsume(consumeRequirements); failure != "" {
-								if failure != player.CarriedItemConsumeFailureInsufficientMaterials {
-									return gameflow.InteractionResult{Accepted: false}
-								}
-								failureDelivery := staticActorInteractionFailureDelivery(staticActorInteractionFailureQuestInsufficientMaterials)
 								if failureDelivery == nil {
 									return gameflow.InteractionResult{Accepted: false}
 								}
