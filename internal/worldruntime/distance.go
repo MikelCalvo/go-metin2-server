@@ -32,5 +32,18 @@ func WithinExchangeDistance(left loginticket.Character, right loginticket.Charac
 	if effectiveMapIndex(left.MapIndex) != effectiveMapIndex(right.MapIndex) {
 		return false
 	}
-	return ApproxDistance(left.X-right.X, left.Y-right.Y) < ExchangeMaxDistance
+	// Coordinate differences span [-4294967295, 4294967295]. Widen before
+	// subtraction and retain the existing octagonal floor without overflow.
+	dx := int64(left.X) - int64(right.X)
+	dy := int64(left.Y) - int64(right.Y)
+	if dx < 0 {
+		dx = -dx
+	}
+	if dy < 0 {
+		dy = -dy
+	}
+	if dx < dy {
+		dx, dy = dy, dx
+	}
+	return (246*dx+102*dy)/256 < ExchangeMaxDistance
 }

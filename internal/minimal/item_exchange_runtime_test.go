@@ -23,6 +23,100 @@ import (
 	"github.com/MikelCalvo/go-metin2-server/internal/session"
 )
 
+// Far visible peers must not pair; walking to the same far coordinate must
+// close an existing exchange for both sides without durable item or gold changes.
+func TestGameRuntimeItemExchangeOverflowDistance(t *testing.T) {
+	for _, walk := range []bool{false, true} {
+		name := "start"
+		if walk {
+			name = "walk"
+		}
+		t.Run(name, func(t *testing.T) {
+			tickets := loginticket.NewFileStore(t.TempDir())
+			accounts := accountstore.NewFileStore(t.TempDir())
+			owner := peerVisibilityCharacter("OverflowOwner", 0x010307e0, 0x020407e0, 0, 0, 0, 101, 201)
+			peerX := int32(16777216)
+			if walk {
+				peerX = 0
+			}
+			peer := peerVisibilityCharacter("OverflowPeer", 0x010307e1, 0x020407e1, peerX, 0, 0, 101, 201)
+			owner.Gold, peer.Gold = 12345, 22222
+			owner.Inventory = []inventory.ItemInstance{{ID: 780, Vnum: 27001, Count: 3, Slot: 5}}
+			peer.Inventory = []inventory.ItemInstance{{ID: 781, Vnum: 27002, Count: 2, Slot: 6}}
+			issuePeerTicket(t, tickets, "overflow-owner", 0x707070e0, owner)
+			issuePeerTicket(t, tickets, "overflow-peer", 0x707070e1, peer)
+			for _, entry := range []struct {
+				login string
+				ch    loginticket.Character
+			}{{"overflow-owner", owner}, {"overflow-peer", peer}} {
+				if err := accounts.Save(accountstore.Account{Login: entry.login, Empire: entry.ch.Empire, Characters: cloneCharacters([]loginticket.Character{entry.ch})}); err != nil {
+					t.Fatal(err)
+				}
+			}
+			runtime, err := newGameRuntimeWithStoresAndTransferTriggersAndItemStore(config.Service{LegacyAddr: ":13000", PublicAddr: "127.0.0.1"}, tickets, accounts, nil, nil, nil, nil)
+			if err != nil {
+				t.Fatal(err)
+			}
+			ownerFlow, _ := enterGameWithLoginTicket(t, runtime.SessionFactory(), "overflow-owner", 0x707070e0)
+			defer closeSessionFlow(t, ownerFlow)
+			peerFlow, _ := enterGameWithLoginTicket(t, runtime.SessionFactory(), "overflow-peer", 0x707070e1)
+			defer closeSessionFlow(t, peerFlow)
+			_ = flushServerFrames(t, ownerFlow)
+			_ = flushServerFrames(t, peerFlow)
+			ownerEntity, ok := runtime.sharedWorld.playerEntityByName(owner.Name)
+			if !ok {
+				t.Fatal("owner not registered")
+			}
+			visible := runtime.sharedWorld.scopesLocked().VisibleTargets(ownerEntity.Entity.ID, owner)
+			if len(visible) != 1 || visible[0].Character.VID != peer.VID {
+				t.Fatalf("peer not visible: %+v", visible)
+			}
+			out, err := ownerFlow.HandleClientFrame(decodeSingleFrame(t, itemproto.EncodeClientExchange(itemproto.ClientExchangePacket{Subheader: itemproto.ExchangeSubheaderStart, Arg1: peer.VID})))
+			if err != nil {
+				t.Fatal(err)
+			}
+			queued := flushServerFrames(t, peerFlow)
+			if !walk {
+				if len(out) != 0 || len(queued) != 0 {
+					t.Fatalf("far start emitted frames: %d / %d", len(out), len(queued))
+				}
+				if len(runtime.sharedWorld.exchangePartners) != 0 {
+					t.Fatal("far start paired players")
+				}
+			} else {
+				if len(out) != 1 || len(queued) != 1 {
+					t.Fatalf("start frames: %d / %d", len(out), len(queued))
+				}
+				assertExchangeStartFrame(t, out[0], peer.VID, "overflow owner start")
+				assertExchangeStartFrame(t, queued[0], owner.VID, "overflow peer start")
+				move, err := ownerFlow.HandleClientFrame(decodeSingleFrame(t, movep.EncodeMove(movep.MovePacket{Func: 1, Rot: 12, X: 16777216, Y: 0, Time: 0x61626364})))
+				if err != nil {
+					t.Fatal(err)
+				}
+				if !ownerMoveAckWithSpeed(t, move) {
+					t.Fatalf("missing movement ack: %d", len(move))
+				}
+				for _, frames := range [][][]byte{flushServerFrames(t, ownerFlow), flushServerFrames(t, peerFlow)} {
+					found := false
+					for _, frame := range frames {
+						if exchangeFrameIsEnd(t, frame) {
+							found = true
+						}
+					}
+					if !found {
+						t.Fatal("missing exchange END")
+					}
+				}
+				if len(runtime.sharedWorld.exchangePartners) != 0 {
+					t.Fatal("walk-away left pairing")
+				}
+			}
+			assertExchangeAccountUnchanged(t, accounts, "overflow-owner", owner, "overflow owner")
+			assertExchangeAccountUnchanged(t, accounts, "overflow-peer", peer, "overflow peer")
+		})
+	}
+}
+
 func TestGameRuntimeItemExchangeStartOpensVisiblePeerWindowsWithoutMutation(t *testing.T) {
 	ticketStore := loginticket.NewFileStore(t.TempDir())
 	accounts := accountstore.NewFileStore(t.TempDir())

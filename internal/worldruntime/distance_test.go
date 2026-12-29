@@ -1,6 +1,46 @@
 package worldruntime
 
-import "testing"
+import (
+	"math"
+	"testing"
+)
+
+// Exchange eligibility uses floor((246*max+102*min)/256) on widened
+// coordinate differences, strictly below 1000; map zero aliases bootstrap.
+// This contract does not alter other distance consumers.
+func TestWithinExchangeDistanceOverflowAndBoundaries(t *testing.T) {
+	cases := []struct {
+		name              string
+		lx, ly, rx, ry    int32
+		leftMap, rightMap uint32
+		want              bool
+	}{
+		{"overflow x", 0, 0, 16777216, 0, 1, 1, false},
+		{"overflow y", 0, 0, 0, 16777216, 1, 1, false},
+		{"extreme x", math.MinInt32, 0, math.MaxInt32, 0, 1, 1, false},
+		{"extreme y", 0, math.MinInt32, 0, math.MaxInt32, 1, 1, false},
+		{"inside", 0, 0, 1040, 0, 1, 1, true},
+		{"edge", 0, 0, 1041, 0, 1, 1, false},
+		{"negative inside", 0, 0, -1040, 0, 1, 1, true},
+		{"negative edge", 0, 0, 0, -1041, 1, 1, false},
+		{"diagonal floor inside", 0, 0, 700, 700, 1, 1, true},
+		{"diagonal outside", 0, 0, -800, 600, 1, 1, false},
+		{"map alias", 0, 0, 1040, 0, 0, 1, true},
+		{"different map", 0, 0, 0, 0, 1, 2, false},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			left := visibilityCharacter("Left", 1, tc.leftMap, tc.lx, tc.ly)
+			right := visibilityCharacter("Right", 2, tc.rightMap, tc.rx, tc.ry)
+			if got := WithinExchangeDistance(left, right); got != tc.want {
+				t.Errorf("forward: got %v want %v", got, tc.want)
+			}
+			if got := WithinExchangeDistance(right, left); got != tc.want {
+				t.Errorf("reverse: got %v want %v", got, tc.want)
+			}
+		})
+	}
+}
 
 func TestApproxDistanceMatchesLegacyOctileApproximation(t *testing.T) {
 	t.Parallel()
