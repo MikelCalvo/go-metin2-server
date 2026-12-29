@@ -3089,6 +3089,41 @@ func TestRuntimeConsumeCarriedItemsRejectsInsufficientMaterialsWithoutMutation(t
 	}
 }
 
+func TestGrantIDOverflow(t *testing.T) {
+	max := ^uint64(0)
+	zeroSockets := inventory.SocketValues{}
+	zeroAttrs := inventory.AttributeValues{}
+	template := itemcatalog.Template{Vnum: 27001, Name: "Potion", Stackable: true, MaxCount: 200}
+	for _, tc := range []struct {
+		name             string
+		items, equipment []inventory.ItemInstance
+		count            uint16
+		want             []inventory.ItemInstance
+	}{
+		{"fresh", []inventory.ItemInstance{{ID: max, Vnum: 1120, Count: 1, Slot: 5, Sockets: &zeroSockets, Attributes: &zeroAttrs}, {ID: 1, Vnum: 1120, Count: 1, Slot: 6}}, nil, 1, []inventory.ItemInstance{{ID: 2, Vnum: 27001, Count: 1, Slot: 0}, {ID: max, Vnum: 1120, Count: 1, Slot: 5, Sockets: &zeroSockets, Attributes: &zeroAttrs}, {ID: 1, Vnum: 1120, Count: 1, Slot: 6}}},
+		{"partial", []inventory.ItemInstance{{ID: max, Vnum: 27001, Count: 199, Slot: 5, Sockets: &zeroSockets}}, nil, 2, []inventory.ItemInstance{{ID: 1, Vnum: 27001, Count: 1, Slot: 0}, {ID: max, Vnum: 27001, Count: 200, Slot: 5, Sockets: &zeroSockets}}},
+		{"full_merge", []inventory.ItemInstance{{ID: max, Vnum: 27001, Count: 1, Slot: 5, Attributes: &zeroAttrs}}, nil, 2, []inventory.ItemInstance{{ID: max, Vnum: 27001, Count: 3, Slot: 5, Attributes: &zeroAttrs}}},
+		{"equipped_max", []inventory.ItemInstance{{ID: 1, Vnum: 1120, Count: 1, Slot: 5}}, []inventory.ItemInstance{{ID: max, Vnum: 11200, Count: 1, Equipped: true, EquipSlot: inventory.EquipmentSlotBody}}, 1, []inventory.ItemInstance{{ID: 2, Vnum: 27001, Count: 1, Slot: 0}, {ID: 1, Vnum: 1120, Count: 1, Slot: 5}}},
+		{"ordinary", []inventory.ItemInstance{{ID: 3, Vnum: 1120, Count: 1, Slot: 5}}, nil, 1, []inventory.ItemInstance{{ID: 4, Vnum: 27001, Count: 1, Slot: 0}, {ID: 3, Vnum: 1120, Count: 1, Slot: 5}}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			c := inventoryRuntimeCharacterFixture()
+			c.Inventory, c.Equipment = tc.items, tc.equipment
+			r := NewRuntime(c, SessionLink{})
+			beforeEquipment := r.LiveEquipment()
+			if _, ok := r.GrantCarriedItem(template, tc.count); !ok {
+				t.Fatal("grant rejected")
+			}
+			if got := r.LiveInventory(); !reflect.DeepEqual(got, tc.want) {
+				t.Fatalf("inventory got %#v want %#v", got, tc.want)
+			}
+			if !reflect.DeepEqual(r.LiveEquipment(), beforeEquipment) || r.LiveGold() != c.Gold {
+				t.Fatal("equipment or gold changed")
+			}
+		})
+	}
+}
+
 func TestRuntimeGrantCarriedItemPlacesIntoFirstFreeSlotWithoutGoldMutation(t *testing.T) {
 	persisted := inventoryRuntimeCharacterFixture()
 	persisted.Inventory = nil

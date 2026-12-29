@@ -3112,10 +3112,22 @@ func nextLiveItemInstanceID(inventoryItems []inventory.ItemInstance, equipmentIt
 			maxID = item.ID
 		}
 	}
-	if maxID == 0 {
-		return 1
+	if maxID != ^uint64(0) {
+		return maxID + 1
 	}
-	return maxID + 1
+	used := make(map[uint64]struct{}, len(inventoryItems)+len(equipmentItems))
+	for _, item := range inventoryItems {
+		used[item.ID] = struct{}{}
+	}
+	for _, item := range equipmentItems {
+		used[item.ID] = struct{}{}
+	}
+	for id := uint64(1); id != 0; id++ {
+		if _, exists := used[id]; !exists {
+			return id
+		}
+	}
+	return 0
 }
 
 func sortInventoryItems(items []inventory.ItemInstance) {

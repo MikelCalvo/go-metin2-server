@@ -113,6 +113,8 @@ If no existing carried stack can absorb the full grant, no allowed existing-stac
 
 The first owned deterministic rule for fresh placement is:
 - choose the lowest free carried slot index
+- assign a nonzero instance ID unused by the character's carried inventory and equipment: use the maximum existing ID plus one when representable, otherwise the smallest free positive ID
+- preserve existing instance IDs and optional instance metadata; a complete merge allocates no ID
 
 ### 6. Otherwise fail closed
 
