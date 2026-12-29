@@ -670,6 +670,51 @@ func TestStaticActorWithinInteractionRangeRequiresSameEffectiveMap(t *testing.T)
 	}
 }
 
+// The radius is inclusive and must not overflow for any int32 coordinates.
+func TestStaticActorWithinInteractionRangeOverflowBoundaries(t *testing.T) {
+	const hi int32 = 1<<31 - 1
+	const lo int32 = -1 << 31
+	cases := []struct {
+		name                   string
+		sx, sy, ax, ay, radius int32
+		smap, amap             uint32
+		want                   bool
+	}{
+		{"extreme x forward", hi, 0, lo, 0, hi, 1, 1, false},
+		{"extreme x reverse", lo, 0, hi, 0, hi, 1, 1, false},
+		{"extreme y forward", 0, hi, 0, lo, hi, 1, 1, false},
+		{"extreme y reverse", 0, lo, 0, hi, hi, 1, 1, false},
+		{"extreme both axes", hi, hi, lo, lo, hi, 1, 1, false},
+		{"largest radius exact", 0, 0, hi, 0, hi, 1, 1, true},
+		{"largest radius two axes", 0, 0, hi, hi, hi, 1, 1, false},
+		{"largest radius outside", 0, 0, lo, 0, hi, 1, 1, false},
+		{"diagonal exact", 0, 0, 3, 4, 5, 1, 1, true},
+		{"diagonal outside", 0, 0, 3, 5, 5, 1, 1, false},
+		{"x exact positive", 0, 0, 5, 0, 5, 1, 1, true},
+		{"x exact negative", 0, 0, -5, 0, 5, 1, 1, true},
+		{"x outside positive", 0, 0, 6, 0, 5, 1, 1, false},
+		{"x outside negative", 0, 0, -6, 0, 5, 1, 1, false},
+		{"y exact positive", 0, 0, 0, 5, 5, 1, 1, true},
+		{"y exact negative", 0, 0, 0, -5, 5, 1, 1, true},
+		{"y outside positive", 0, 0, 0, 6, 5, 1, 1, false},
+		{"y outside negative", 0, 0, 0, -6, 5, 1, 1, false},
+		{"zero radius", 0, 0, 0, 0, 0, 1, 1, false},
+		{"negative radius", 0, 0, 0, 0, -1, 1, 1, false},
+		{"zero subject map", 0, 0, 0, 0, 1, 0, bootstrapMapIndex, true},
+		{"zero actor map", 0, 0, 0, 0, 1, bootstrapMapIndex, 0, true},
+		{"different map", 0, 0, 0, 0, 1, 1, 2, false},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			subject := entityRegistryCharacter("Subject", 1, tc.smap, tc.sx, tc.sy)
+			actor := StaticEntity{Position: NewPosition(tc.amap, tc.ax, tc.ay)}
+			if got := StaticActorWithinInteractionRange(subject, actor, tc.radius); got != tc.want {
+				t.Fatalf("got %v, want %v", got, tc.want)
+			}
+		})
+	}
+}
+
 func TestScopesCharacterVisibilitySnapshotsIncludeVisibleStaticActors(t *testing.T) {
 	topology := NewBootstrapTopology(1).WithRadiusVisibilityPolicy(400, 200)
 	registry := NewEntityRegistryWithTopology(topology)

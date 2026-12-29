@@ -448,9 +448,13 @@ func StaticActorWithinInteractionRange(subject loginticket.Character, actor Stat
 	}
 	dx := int64(subject.X) - int64(actor.Position.X)
 	dy := int64(subject.Y) - int64(actor.Position.Y)
-	distanceSquared := dx*dx + dy*dy
-	maxDistanceSquared := int64(maxDistance) * int64(maxDistance)
-	return distanceSquared <= maxDistanceSquared
+	radius := int64(maxDistance)
+	// Reject each axis first: differences can span the whole uint32 range.
+	// Afterwards both squares and their sum fit in int64 for an int32 radius.
+	if dx < -radius || dx > radius || dy < -radius || dy > radius {
+		return false
+	}
+	return dx*dx+dy*dy <= radius*radius
 }
 
 func effectiveMapIndex(mapIndex uint32) uint32 {
