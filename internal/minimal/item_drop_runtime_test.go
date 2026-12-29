@@ -254,6 +254,87 @@ func TestGameRuntimeItemDropGroundVIDCollisionFailsClosedWithoutMutation(t *test
 	}
 }
 
+func TestGameRuntimeGroundPickupDistanceOverflow(t *testing.T) {
+	ticketStore := loginticket.NewFileStore(t.TempDir())
+	accounts := accountstore.NewFileStore(t.TempDir())
+	owner := peerVisibilityCharacter("OverflowPickup", 0x01030174, 0x02040174, -1<<31, 0, 0, 101, 201)
+	owner.Inventory = []inventory.ItemInstance{{ID: 1004, Vnum: 27001, Count: 3, Slot: 5}}
+	issuePeerTicket(t, ticketStore, "overflow-pickup", 0x74747474, owner)
+	if err := accounts.Save(accountstore.Account{Login: "overflow-pickup", Empire: owner.Empire, Characters: cloneCharacters([]loginticket.Character{owner})}); err != nil {
+		t.Fatal(err)
+	}
+	runtime, err := newGameRuntimeWithAccountStore(config.Service{LegacyAddr: ":13000", PublicAddr: "127.0.0.1"}, ticketStore, accounts)
+	if err != nil {
+		t.Fatal(err)
+	}
+	flow, _ := enterGameWithLoginTicket(t, runtime.SessionFactory(), "overflow-pickup", 0x74747474)
+	defer closeSessionFlow(t, flow)
+	drop, err := flow.HandleClientFrame(decodeSingleFrame(t, itemproto.EncodeClientDrop(itemproto.ClientDropPacket{Position: itemproto.InventoryPosition(5)})))
+	if err != nil || len(drop) != 3 {
+		t.Fatalf("drop: %v, frames %d", err, len(drop))
+	}
+	ground, err := itemproto.DecodeGroundAdd(decodeSingleFrame(t, drop[1]))
+	if err != nil {
+		t.Fatal(err)
+	}
+	move := func(x int32) {
+		t.Helper()
+		out, err := flow.HandleClientFrame(decodeSingleFrame(t, movep.EncodeMove(movep.MovePacket{X: x, Y: 0, Time: 0x40414243})))
+		if err != nil || !ownerMoveAckWithSpeed(t, out) {
+			t.Fatalf("move to %d: %v, frames %d", x, err, len(out))
+		}
+	}
+	move(1<<31 - 1)
+	pick := func() [][]byte {
+		t.Helper()
+		out, err := flow.HandleClientFrame(decodeSingleFrame(t, itemproto.EncodeClientPickup(itemproto.ClientPickupPacket{VID: ground.VID})))
+		if err != nil {
+			t.Fatal(err)
+		}
+		return out
+	}
+	if out := pick(); len(out) != 0 {
+		t.Errorf("far pickup emitted %d frames", len(out))
+	}
+	if !runtime.sharedWorld.GroundItemExists(ground.VID) {
+		t.Error("far pickup removed ground item")
+	}
+	account, err := accounts.Load("overflow-pickup")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(account.Characters[0].Inventory) != 0 {
+		t.Errorf("far pickup mutated inventory: %+v", account.Characters[0].Inventory)
+	}
+	if t.Failed() {
+		return
+	}
+	move(-1<<31 + 300)
+	out := pick()
+	if len(out) != 3 {
+		t.Fatalf("near pickup frames: %d", len(out))
+	}
+	del, err := itemproto.DecodeGroundDel(decodeSingleFrame(t, out[0]))
+	if err != nil || del.VID != ground.VID {
+		t.Fatalf("ground del: %+v %v", del, err)
+	}
+	set, err := itemproto.DecodeSet(decodeSingleFrame(t, out[1]))
+	if err != nil || set.Vnum != 27001 || set.Count != 3 {
+		t.Fatalf("item set: %+v %v", set, err)
+	}
+	get, err := itemproto.DecodeGet(decodeSingleFrame(t, out[2]))
+	if err != nil || get.Vnum != 27001 || get.Count != 3 {
+		t.Fatalf("item get: %+v %v", get, err)
+	}
+	if runtime.sharedWorld.GroundItemExists(ground.VID) {
+		t.Fatal("near pickup did not remove reward")
+	}
+	account, err = accounts.Load("overflow-pickup")
+	if err != nil || len(account.Characters[0].Inventory) != 1 || account.Characters[0].Inventory[0].Vnum != 27001 || account.Characters[0].Inventory[0].Count != 3 {
+		t.Fatalf("persisted pickup: %+v %v", account, err)
+	}
+}
+
 func TestGameRuntimeItemPickupDoesNotQueueDuplicateCollectorGroundDel(t *testing.T) {
 	ticketStore := loginticket.NewFileStore(t.TempDir())
 	accounts := accountstore.NewFileStore(t.TempDir())

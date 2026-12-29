@@ -3,6 +3,7 @@ package minimal
 import (
 	"fmt"
 	"hash/fnv"
+	"math/bits"
 	"sort"
 	"strings"
 	"sync"
@@ -5146,7 +5147,20 @@ func (r *sharedWorldRegistry) groundItemReachableByCharacterWithRangeLocked(grou
 	}
 	dx := int64(character.X) - int64(ground.X)
 	dy := int64(character.Y) - int64(ground.Y)
-	return dx*dx+dy*dy <= pickupRange*pickupRange
+	if dx < 0 {
+		dx = -dx
+	}
+	if dy < 0 {
+		dy = -dy
+	}
+	// Each coordinate difference fits in 32 unsigned bits, but their squared
+	// sum and the square of an int64 range can exceed 64 bits.
+	xhi, xlo := bits.Mul64(uint64(dx), uint64(dx))
+	yhi, ylo := bits.Mul64(uint64(dy), uint64(dy))
+	lo, carry := bits.Add64(xlo, ylo, 0)
+	hi, _ := bits.Add64(xhi, yhi, carry)
+	rhi, rlo := bits.Mul64(uint64(pickupRange), uint64(pickupRange))
+	return hi < rhi || (hi == rhi && lo <= rlo)
 }
 
 func (r *sharedWorldRegistry) groundItemVisibilityDiffLocked(previous loginticket.Character, current loginticket.Character, groundItems ...[]worldruntime.GroundItemOccupancy) sharedGroundItemVisibilityDiff {

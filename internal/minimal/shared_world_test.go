@@ -9478,6 +9478,64 @@ func TestSharedWorldRegistryRegisterGroundItemRejectsCountAboveGetCarrier(t *tes
 	}
 }
 
+// The pickup range is an inclusive Euclidean radius, independently of int32
+// coordinate extremes and overflow in either the squared distance or range.
+func TestSharedWorldGroundPickupDistanceOverflow(t *testing.T) {
+	const min = int32(-1 << 31)
+	const max = int32(1<<31 - 1)
+	cases := []struct {
+		name           string
+		gx, gy, cx, cy int32
+		radius         int64
+		want           bool
+	}{
+		{"extreme-x", min, 0, max, 0, 300, false},
+		{"extreme-y", 0, min, 0, max, 300, false},
+		{"extreme-both", min, min, max, max, 300, false},
+		{"inclusive-3-4-5", 0, 0, 180, 240, 300, true},
+		{"outside", 0, 0, 180, 241, 300, false},
+		{"zero-same", 0, 0, 0, 0, 0, true},
+		{"zero-away", 0, 0, 1, 0, 0, false},
+		{"negative", 0, 0, 0, 0, -1, false},
+		{"large-axis-inclusive", min, 0, max, 0, 1<<32 - 1, true},
+		{"large-axis-outside", min, 0, max, 0, 1<<32 - 2, false},
+		{"large-both-outside", min, min, max, max, 1<<32 - 1, false},
+		{"max-range", min, min, max, max, 1<<63 - 1, true},
+	}
+	for _, gold := range []bool{false, true} {
+		for _, tc := range cases {
+			t.Run(fmt.Sprintf("%s/gold=%t", tc.name, gold), func(t *testing.T) {
+				r := newSharedWorldRegistry()
+				owner := peerVisibilityCharacter("DistanceOwner", 0x010301b0, 0x020401b0, tc.gx, tc.gy, 0, 101, 201)
+				id, _ := r.Join(owner, newPendingServerFrames(), nil)
+				const vid = 0x07000021
+				var registered bool
+				if gold {
+					registered = r.RegisterGroundGold(id, "distance-owner", owner, vid, 250)
+				} else {
+					registered = r.RegisterGroundItem(id, "distance-owner", owner, vid, inventory.ItemInstance{ID: 0x30010021, Vnum: 27021, Count: 1})
+				}
+				if !registered {
+					t.Fatal("ground reward registration failed")
+				}
+				collector := owner
+				collector.X, collector.Y = tc.cx, tc.cy
+				r.UpdateCharacter(id, collector)
+				pickup, ok := r.GroundItemPickupForWithRange(id, collector, vid, tc.radius)
+				if ok != tc.want {
+					t.Fatalf("pickup got %t, want %t", ok, tc.want)
+				}
+				if !r.GroundItemExists(vid) {
+					t.Fatal("lookup unexpectedly removed reward")
+				}
+				if ok && gold && pickup.GoldAmount != 250 {
+					t.Fatalf("gold changed: %+v", pickup)
+				}
+			})
+		}
+	}
+}
+
 func TestSharedWorldRegistryGroundItemPickupCanUseExplicitRange(t *testing.T) {
 	registry := newSharedWorldRegistry()
 	currentTime := time.Unix(1700003500, 0)
