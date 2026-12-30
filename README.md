@@ -47,7 +47,7 @@ These are **limited pre-alpha implementations**, not claims of complete legacy p
 
 | | In the current `main` branch |
 | :--- | :--- |
-| 🌍 **Shared world** | Player visibility, movement, chat, map transfers, and reconnect handling; optional radius visibility spans sector edges, and shout is scoped to the local channel and empire. |
+| 🌍 **Shared world** | Player visibility, movement, chat, map transfers, and reconnect handling; optional radius visibility spans sector edges, and shout is scoped to the same effective map, local channel, and non-zero empire. |
 | ⚔️ **First PvE encounters** | Authored practice mobs, basic aggro/chase/return behavior, attacks, death, respawn, and rewards. |
 | 🎒 **Items & economy** | Inventory, equipment, potions, loot pickup, NPC buying/selling, and early trade, storage, refining, and player-shop paths. |
 | 🏘️ **NPCs & content** | Importable content bundles, dialogue, travel, shops, warehouse services, crafting, and early quest-state behavior. Optional finite merchant stock and restocking are process-local. |
