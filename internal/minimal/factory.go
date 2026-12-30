@@ -8721,6 +8721,9 @@ func newGameRuntimeWithOptionalGroundSQL(cfg config.Service, store loginticket.S
 							return gameflow.ChatResult{Accepted: true, Frames: logoutFrames, NextPhase: session.PhaseClose}
 						case "phase_select":
 							phaseSelectFrames := prependMerchantCloseFrame(prependMyShopCloseFrame(prependCubeCloseFrame(prependSafeboxCloseFrame(prependExchangeCloseFrame(nil)))))
+							if joinedSharedWorld && sharedWorld != nil {
+								sharedWorld.resetReentryCombatMarker(sharedWorldID, activeCombatTargetVID, activeCombatTargetMarkerVID, pending)
+							}
 							clearActiveCombatTarget()
 							leaveSharedWorld()
 							hasSelected = false

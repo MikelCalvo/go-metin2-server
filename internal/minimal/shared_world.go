@@ -3403,6 +3403,24 @@ func (r *sharedWorldRegistry) selectCombatTarget(entityID uint64, targetVID uint
 	return attempt, created
 }
 
+// resetReentryCombatMarker consumes a marker only while the registry still
+// associates this selection with this socket's pending queue. The silent combat
+// reset runs separately, retaining its existing engagement cleanup.
+func (r *sharedWorldRegistry) resetReentryCombatMarker(entityID uint64, selectedVID, localMarkerVID uint32, pending *pendingServerFrames) {
+	if r == nil || pending == nil || entityID == 0 || selectedVID == 0 || selectedVID != localMarkerVID {
+		return
+	}
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	entry, connected := r.sessionEntryLocked(entityID)
+	selected, selectedOK := r.sessionCombatTargetLocked(entityID)
+	if !connected || entry.FrameSink != pending || !selectedOK || selected != selectedVID || r.sessionCombatMarkers[entityID] != selectedVID {
+		return
+	}
+	pending.Enqueue([][]byte{combatproto.EncodeServerTargetDelete(combatproto.ServerTargetDeletePacket{ID: int32(selectedVID)})})
+	delete(r.sessionCombatMarkers, entityID)
+}
+
 // consumeCombatMarker serializes deletion with operator invalidation. Movement
 // retains its existing clear frame even if another path already invalidated it.
 func (r *sharedWorldRegistry) consumeCombatMarker(entityID uint64, targetVID uint32, snapshotVersion uint64, movement, eligible bool, pending *pendingServerFrames) {
