@@ -44,8 +44,9 @@ type queuedSessionFlow struct {
 }
 
 type pendingServerFrames struct {
-	mu     sync.Mutex
-	frames [][]byte
+	mu             sync.Mutex
+	frames         [][]byte
+	reentryBarrier int
 }
 
 type sharedWorldRegistry struct {
@@ -352,7 +353,19 @@ func (f *queuedSessionFlow) Start() ([][]byte, error) {
 }
 
 func (f *queuedSessionFlow) HandleClientFrame(in frame.Frame) ([][]byte, error) {
-	return f.inner.HandleClientFrame(in)
+	var prefix [][]byte
+	if f.pending != nil {
+		prefix = f.pending.takeReentryBarrier()
+	}
+	out, err := f.inner.HandleClientFrame(in)
+	if err != nil {
+		// Preserve queued frames on errors, whose replies are not written by the service.
+		if len(prefix) != 0 {
+			f.pending.restorePrefix(prefix)
+		}
+		return out, err
+	}
+	return append(prefix, out...), nil
 }
 
 func (f *queuedSessionFlow) CurrentPhase() session.Phase {
@@ -424,6 +437,32 @@ func (q *pendingServerFrames) Enqueue(frames [][]byte) {
 	q.enqueue(frames)
 }
 
+func (q *pendingServerFrames) enqueueReentryDelete(raw []byte) {
+	q.mu.Lock()
+	defer q.mu.Unlock()
+	q.frames = append(q.frames, append([]byte(nil), raw...))
+	q.reentryBarrier = len(q.frames)
+}
+
+func (q *pendingServerFrames) takeReentryBarrier() [][]byte {
+	q.mu.Lock()
+	defer q.mu.Unlock()
+	if q.reentryBarrier == 0 {
+		return nil
+	}
+	out := append([][]byte(nil), q.frames[:q.reentryBarrier]...)
+	q.frames = q.frames[q.reentryBarrier:]
+	q.reentryBarrier = 0
+	return out
+}
+
+func (q *pendingServerFrames) restorePrefix(frames [][]byte) {
+	q.mu.Lock()
+	defer q.mu.Unlock()
+	q.frames = append(frames, q.frames...)
+	q.reentryBarrier += len(frames)
+}
+
 func (q *pendingServerFrames) flush() [][]byte {
 	if q == nil {
 		return nil
@@ -432,6 +471,7 @@ func (q *pendingServerFrames) flush() [][]byte {
 	defer q.mu.Unlock()
 	out := q.frames
 	q.frames = nil
+	q.reentryBarrier = 0
 	return out
 }
 
@@ -3401,6 +3441,24 @@ func (r *sharedWorldRegistry) selectCombatTarget(entityID uint64, targetVID uint
 		r.sessionCombatMarkers[entityID] = targetVID
 	}
 	return attempt, created
+}
+
+// resetReentryCombatMarker consumes a marker only while the registry still
+// associates this selection with this socket's pending queue. The silent combat
+// reset runs separately, retaining its existing engagement cleanup.
+func (r *sharedWorldRegistry) resetReentryCombatMarker(entityID uint64, selectedVID, localMarkerVID uint32, pending *pendingServerFrames) {
+	if r == nil || pending == nil || entityID == 0 || selectedVID == 0 || selectedVID != localMarkerVID {
+		return
+	}
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	entry, connected := r.sessionEntryLocked(entityID)
+	selected, selectedOK := r.sessionCombatTargetLocked(entityID)
+	if !connected || entry.FrameSink != pending || !selectedOK || selected != selectedVID || r.sessionCombatMarkers[entityID] != selectedVID {
+		return
+	}
+	pending.enqueueReentryDelete(combatproto.EncodeServerTargetDelete(combatproto.ServerTargetDeletePacket{ID: int32(selectedVID)}))
+	delete(r.sessionCombatMarkers, entityID)
 }
 
 // consumeCombatMarker serializes deletion with operator invalidation. Movement

@@ -55515,6 +55515,7 @@ func TestGameSessionFlowPracticeMobPhaseSelectStopsPendingRetaliationAndReleases
 	if phase.Phase != session.PhaseSelect {
 		t.Fatalf("expected /phase_select to transition to select phase after pending retaliation, got %q", phase.Phase)
 	}
+	assertSelfOnlyTargetDelete(t, flushServerFrames(t, ownerFlow), int32(targetVID))
 	phaseAware, ok := ownerFlow.(interface{ CurrentPhase() session.Phase })
 	if !ok {
 		t.Fatal("expected owner flow to expose current phase")
@@ -56544,6 +56545,7 @@ func TestGameSessionFlowStaticActorCombatTargetClearsAcrossPhaseSelectReenter(t 
 	if len(phaseSelectOut) != 1 {
 		t.Fatalf("expected 1 /phase_select frame, got %d", len(phaseSelectOut))
 	}
+	assertSelfOnlyTargetDelete(t, flushServerFrames(t, flow), int32(actor.EntityID))
 	if _, err := flow.HandleClientFrame(decodeSingleFrame(t, worldproto.EncodeCharacterSelect(worldproto.CharacterSelectPacket{Index: 1}))); err != nil {
 		t.Fatalf("unexpected second character select error after /phase_select: %v", err)
 	}

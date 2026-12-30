@@ -93,6 +93,10 @@ A successful moving same-map return-step, whether manual or due, queues one self
 
 An accepted non-zero TARGET switching to a different visible actor queues one self-only TARGET_DELETE for the previous selected marker only if its create was successfully queued. The old delete follows any already pending frames and precedes the new create, even if the new name cannot be encoded. The existing TARGET HP acknowledgement remains unchanged. A markerless previous selection, same-target reselection, or rejected switch produces no switch delete; peers receive no marker frames. Selection, damage and other lifecycle rules remain unchanged.
 
+## Same-socket fresh bootstrap reset contract
+
+On an accepted `/phase_select` departure toward fresh bootstrap, before the existing silent combat reset discards the old selection, queue exactly one self-only `TARGET_DELETE` for the matching successfully queued marker owned by that live socket. A pending create stays before the delete. Markerless selections, failed creates, stale or mismatched ownership, rejected commands and repeated reset do not generate deletes. The existing silent combat reset, phase reply and fresh-world burst retain their ordering; peers receive no marker frames. A new socket cannot inherit or delete the old socket's marker. Transfer, death, disconnect, quest and minimap behavior are unchanged.
+
 ## Current runtime rule
 
 The shipped runtime now emits `TARGET_CREATE_NEW` only on this accepted non-zero `TARGET` seam:

@@ -8721,6 +8721,9 @@ func newGameRuntimeWithOptionalGroundSQL(cfg config.Service, store loginticket.S
 							return gameflow.ChatResult{Accepted: true, Frames: logoutFrames, NextPhase: session.PhaseClose}
 						case "phase_select":
 							phaseSelectFrames := prependMerchantCloseFrame(prependMyShopCloseFrame(prependCubeCloseFrame(prependSafeboxCloseFrame(prependExchangeCloseFrame(nil)))))
+							if joinedSharedWorld && sharedWorld != nil {
+								sharedWorld.resetReentryCombatMarker(sharedWorldID, activeCombatTargetVID, activeCombatTargetMarkerVID, pending)
+							}
 							clearActiveCombatTarget()
 							leaveSharedWorld()
 							hasSelected = false
@@ -17407,9 +17410,13 @@ func (q *pendingServerFrames) takeMatching(match func([]byte) bool) [][]byte {
 	defer q.mu.Unlock()
 	taken := make([][]byte, 0)
 	rest := make([][]byte, 0, len(q.frames))
-	for _, raw := range q.frames {
+	barrier := q.reentryBarrier
+	for i, raw := range q.frames {
 		if match(raw) {
 			taken = append(taken, raw)
+			if i < barrier {
+				q.reentryBarrier--
+			}
 			continue
 		}
 		rest = append(rest, raw)
