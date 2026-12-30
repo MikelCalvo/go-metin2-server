@@ -7,6 +7,7 @@ import (
 	"database/sql"
 	"errors"
 	"path/filepath"
+	"reflect"
 	"strings"
 	"testing"
 
@@ -574,6 +575,102 @@ func TestSQLiteHarnessSafeboxStateImportReplaceNoOpForEmptyCharacterIDs(t *testi
 	}
 	if itemRows != 1 {
 		t.Fatalf("item rows after no-op replace = %d, want 1", itemRows)
+	}
+}
+
+func TestSQLiteHarnessSafeboxStateImportCharactersSharingLogin(t *testing.T) {
+	db := openSQLiteSafeboxStateImportDB(t)
+	defer db.Close()
+
+	ctx := context.Background()
+	if _, err := dbmigrations.ApplyToVersion(ctx, db, nil, CharacterSafeboxItemInstanceAttributesMigrationVersion); err != nil {
+		t.Fatalf("ApplyToVersion(%d): %v", CharacterSafeboxItemInstanceAttributesMigrationVersion, err)
+	}
+
+	// One account with two characters: both parent character rows must exist
+	// before their safebox rows are imported.
+	rosterExport, err := accountstore.ExportAccountCharacterRoster([]accountstore.Account{{
+		Login:  "Alpha",
+		Empire: 1,
+		Characters: []loginticket.Character{
+			safeboxStateImportCharacter(7, "AlphaWar"),
+			safeboxStateImportCharacter(9, "AlphaMage"),
+		},
+	}})
+	if err != nil {
+		t.Fatalf("ExportAccountCharacterRoster: %v", err)
+	}
+	if _, err := accountstore.ImportAccountCharacterRoster(ctx, db, rosterExport); err != nil {
+		t.Fatalf("ImportAccountCharacterRoster: %v", err)
+	}
+
+	snapshot := sharedLoginSafeboxSnapshot()
+	safeboxExport, err := ExportCharacterSafeboxState(snapshot)
+	if err != nil {
+		t.Fatalf("ExportCharacterSafeboxState: %v", err)
+	}
+	result, err := ImportCharacterSafeboxState(ctx, db, safeboxExport)
+	if err != nil {
+		t.Fatalf("ImportCharacterSafeboxState with two characters of one login: %v", err)
+	}
+	if result.CharacterCount != 2 || result.PasswordCount != 2 || result.ItemCount != 3 {
+		t.Fatalf("unexpected shared-login import counts: %+v", result)
+	}
+	if !reflect.DeepEqual(result.CharacterIDs, []uint32{7, 9}) {
+		t.Fatalf("unexpected shared-login character ids: %+v", result.CharacterIDs)
+	}
+
+	assertSafeboxPasswordRow(t, db, 7, "Alpha", "secret", 2500)
+	assertSafeboxPasswordRow(t, db, 9, "Alpha", "pass02", 40)
+	assertSafeboxItemRow(t, db, 1001, 7, "Alpha", 0, 27001, 2, true, true, 1, 0, 7, true, 1, 25, 4, -5)
+	assertSafeboxItemRow(t, db, 1002, 7, "Alpha", 1, 27002, 1, false, true, 0, 0, 0, true, 0, 0, 0, 0)
+	assertSafeboxItemRow(t, db, 2001, 9, "Alpha", 3, 50011, 4, false, false, 0, 0, 0, false, 0, 0, 0, 0)
+
+	loaded, err := NewSQLStore(db).Load()
+	if err != nil {
+		t.Fatalf("SQLStore.Load after shared-login import: %v", err)
+	}
+	if want := normalizeSnapshot(snapshot); !reflect.DeepEqual(loaded, want) {
+		t.Fatalf("unexpected shared-login SQLStore snapshot:\n got: %#v\nwant: %#v", loaded, want)
+	}
+
+	// A replace scoped to one character of the shared login keeps the other.
+	nineOnly := CharacterSafeboxStateExport{
+		MigrationVersion: CharacterSafeboxStateMigrationVersion,
+		MigrationName:    CharacterSafeboxStateMigrationName,
+		CharacterIDs:     []uint32{9},
+		Passwords: []CharacterSafeboxPasswordRow{
+			{CharacterID: 9, Login: "Alpha", Password: "newpw9", Money: 90},
+		},
+		Items: []CharacterSafeboxItemRow{
+			{ID: 2100, CharacterID: 9, Login: "Alpha", Cell: 2, Vnum: 50012, Count: 6},
+		},
+	}
+	replaced, err := ImportCharacterSafeboxState(ctx, db, nineOnly, ImportCharacterSafeboxStateOptions{Replace: true})
+	if err != nil {
+		t.Fatalf("scoped replace of one shared-login character: %v", err)
+	}
+	if !replaced.Replaced || replaced.CharacterCount != 1 || replaced.PasswordCount != 1 || replaced.ItemCount != 1 {
+		t.Fatalf("unexpected scoped replace result: %+v", replaced)
+	}
+	assertSafeboxPasswordRow(t, db, 9, "Alpha", "newpw9", 90)
+	assertSafeboxItemRow(t, db, 2100, 9, "Alpha", 2, 50012, 6, false, false, 0, 0, 0, false, 0, 0, 0, 0)
+	assertSafeboxPasswordRow(t, db, 7, "Alpha", "secret", 2500)
+	assertSafeboxItemRow(t, db, 1001, 7, "Alpha", 0, 27001, 2, true, true, 1, 0, 7, true, 1, 25, 4, -5)
+	assertSafeboxItemRow(t, db, 1002, 7, "Alpha", 1, 27002, 1, false, true, 0, 0, 0, true, 0, 0, 0, 0)
+
+	var sevenItems, nineItems, staleItems int
+	if err := db.QueryRowContext(ctx, `SELECT COUNT(*) FROM character_safebox_items WHERE character_id = 7`).Scan(&sevenItems); err != nil {
+		t.Fatalf("count items of character 7: %v", err)
+	}
+	if err := db.QueryRowContext(ctx, `SELECT COUNT(*) FROM character_safebox_items WHERE character_id = 9`).Scan(&nineItems); err != nil {
+		t.Fatalf("count items of character 9: %v", err)
+	}
+	if err := db.QueryRowContext(ctx, `SELECT COUNT(*) FROM character_safebox_items WHERE id = 2001`).Scan(&staleItems); err != nil {
+		t.Fatalf("count replaced item 2001: %v", err)
+	}
+	if sevenItems != 2 || nineItems != 1 || staleItems != 0 {
+		t.Fatalf("scoped replace item counts character7=%d character9=%d replaced-id=%d, want 2/1/0", sevenItems, nineItems, staleItems)
 	}
 }
 

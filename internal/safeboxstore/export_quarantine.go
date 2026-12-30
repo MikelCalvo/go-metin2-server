@@ -80,7 +80,9 @@ func canonicalizeCharacterSafeboxStateExport(export CharacterSafeboxStateExport)
 		}
 	}
 	seenLoginsByID := make(map[uint32]string, len(export.Passwords))
-	seenIDsByLogin := make(map[string]uint32, len(export.Passwords))
+	// One account (login) owns several characters, so a login may carry many
+	// character ids; only its spelling has to stay consistent.
+	seenSpellingByLogin := make(map[string]string, len(export.Passwords))
 	passwords := make([]CharacterSafeboxPasswordRow, 0, len(export.Passwords))
 	for _, row := range export.Passwords {
 		login := strings.TrimSpace(row.Login)
@@ -101,8 +103,8 @@ func canonicalizeCharacterSafeboxStateExport(export CharacterSafeboxStateExport)
 			return CharacterSafeboxStateExport{}, CharacterSafeboxStateQuarantineSummary{}, fmt.Errorf("%w: character_id %d maps to both %q and %q", ErrInvalidCharacterSafeboxStateExport, row.CharacterID, previousLogin, login)
 		}
 		normalizedLogin := strings.ToLower(login)
-		if previousID, ok := seenIDsByLogin[normalizedLogin]; ok && previousID != row.CharacterID {
-			return CharacterSafeboxStateExport{}, CharacterSafeboxStateQuarantineSummary{}, fmt.Errorf("%w: login %q maps to both ids %d and %d", ErrInvalidCharacterSafeboxStateExport, login, previousID, row.CharacterID)
+		if previousSpelling, ok := seenSpellingByLogin[normalizedLogin]; ok && previousSpelling != login {
+			return CharacterSafeboxStateExport{}, CharacterSafeboxStateQuarantineSummary{}, fmt.Errorf("%w: logins %q and %q differ only by letter case", ErrInvalidCharacterSafeboxStateExport, previousSpelling, login)
 		}
 		if _, exists := seenPasswordCharacterIDs[row.CharacterID]; exists {
 			return CharacterSafeboxStateExport{}, CharacterSafeboxStateQuarantineSummary{}, fmt.Errorf("%w: duplicate character_id=%d password row", ErrInvalidCharacterSafeboxStateExport, row.CharacterID)
@@ -110,7 +112,7 @@ func canonicalizeCharacterSafeboxStateExport(export CharacterSafeboxStateExport)
 		seenPasswordCharacterIDs[row.CharacterID] = struct{}{}
 		seenCharacterIDs[row.CharacterID] = login
 		seenLoginsByID[row.CharacterID] = login
-		seenIDsByLogin[normalizedLogin] = row.CharacterID
+		seenSpellingByLogin[normalizedLogin] = login
 		passwords = append(passwords, CharacterSafeboxPasswordRow{
 			CharacterID: row.CharacterID,
 			Login:       login,
@@ -137,8 +139,8 @@ func canonicalizeCharacterSafeboxStateExport(export CharacterSafeboxStateExport)
 			return CharacterSafeboxStateExport{}, CharacterSafeboxStateQuarantineSummary{}, fmt.Errorf("%w: character_id %d maps to both %q and %q", ErrInvalidCharacterSafeboxStateExport, row.CharacterID, previousLogin, login)
 		}
 		normalizedLogin := strings.ToLower(login)
-		if previousID, ok := seenIDsByLogin[normalizedLogin]; ok && previousID != row.CharacterID {
-			return CharacterSafeboxStateExport{}, CharacterSafeboxStateQuarantineSummary{}, fmt.Errorf("%w: login %q maps to both ids %d and %d", ErrInvalidCharacterSafeboxStateExport, login, previousID, row.CharacterID)
+		if previousSpelling, ok := seenSpellingByLogin[normalizedLogin]; ok && previousSpelling != login {
+			return CharacterSafeboxStateExport{}, CharacterSafeboxStateQuarantineSummary{}, fmt.Errorf("%w: logins %q and %q differ only by letter case", ErrInvalidCharacterSafeboxStateExport, previousSpelling, login)
 		}
 		if _, ok := seenPasswordCharacterIDs[row.CharacterID]; !ok {
 			return CharacterSafeboxStateExport{}, CharacterSafeboxStateQuarantineSummary{}, fmt.Errorf("%w: item for unknown character_id=%d", ErrInvalidCharacterSafeboxStateExport, row.CharacterID)
@@ -169,7 +171,6 @@ func canonicalizeCharacterSafeboxStateExport(export CharacterSafeboxStateExport)
 		seenItemIDs[row.ID] = struct{}{}
 		seenCells[cellKey] = struct{}{}
 		seenLoginsByID[row.CharacterID] = login
-		seenIDsByLogin[normalizedLogin] = row.CharacterID
 		items = append(items, CharacterSafeboxItemRow{
 			ID:            row.ID,
 			CharacterID:   row.CharacterID,
