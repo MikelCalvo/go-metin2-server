@@ -70,7 +70,7 @@ func TestScopesLocalTalkTargetsRequireSameEmpireAndConfiguredVisibleWorld(t *tes
 	}
 }
 
-func TestScopesShoutTargetsRequireSameEmpireButIgnoreMap(t *testing.T) {
+func TestScopesShoutTargetsRequireSameEmpireAndMap(t *testing.T) {
 	topology := NewBootstrapTopology(1)
 	registry := NewEntityRegistryWithTopology(topology)
 
@@ -79,14 +79,17 @@ func TestScopesShoutTargetsRequireSameEmpireButIgnoreMap(t *testing.T) {
 	subject := registry.RegisterPlayer(subjectCharacter)
 	sameEmpireOtherMap := entityRegistryCharacter("SameEmpireOtherMap", 0x02040102, 42, 1900, 2900)
 	sameEmpireOtherMap.Empire = 2
-	target := registry.RegisterPlayer(sameEmpireOtherMap)
-	otherEmpire := entityRegistryCharacter("OtherEmpire", 0x02040103, 42, 1800, 2850)
+	registry.RegisterPlayer(sameEmpireOtherMap)
+	sameEmpireSameMap := entityRegistryCharacter("SameEmpireSameMap", 0x02040104, 1, 1900, 2900)
+	sameEmpireSameMap.Empire = 2
+	target := registry.RegisterPlayer(sameEmpireSameMap)
+	otherEmpire := entityRegistryCharacter("OtherEmpire", 0x02040103, 1, 1800, 2850)
 	otherEmpire.Empire = 3
 	registry.RegisterPlayer(otherEmpire)
 
 	targets := NewScopes(topology, registry).ShoutTargets(subject.Entity.ID, subject.Character)
 	if len(targets) != 1 || targets[0].Entity.ID != target.Entity.ID {
-		t.Fatalf("expected only same-empire shout target, got %+v", targets)
+		t.Fatalf("expected only same-map same-empire shout target, got %+v", targets)
 	}
 }
 

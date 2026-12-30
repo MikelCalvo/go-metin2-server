@@ -31,7 +31,7 @@ The bootstrap topology now owns these decisions explicitly:
 
 - visible-world sharing requires the same local channel, the same effective `MapIndex`, and the active visibility policy to allow the pair
 - local talking chat requires the same visible world and the same non-zero `Empire`
-- shout chat requires the same local channel and the same non-zero `Empire`; map does not matter in this slice
+- shout chat requires the same effective map, local channel and non-zero `Empire`; map zero aliases bootstrap map 1, and distance does not constrain shout
 - guild chat requires the same local channel and the same non-zero `GuildID`
 
 Party chat, whisper routing, and notice fanout remain process-local in practice because the current bootstrap runtime only owns local sessions inside one `gamed` process.

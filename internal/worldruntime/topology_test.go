@@ -66,16 +66,16 @@ func TestBootstrapTopologyTalkingChatScopeRequiresSameVisibleWorldAndEmpire(t *t
 	}
 }
 
-func TestBootstrapTopologyShoutScopeIgnoresMapButRequiresEmpire(t *testing.T) {
+func TestBootstrapTopologyShoutScopeRequiresMapAndEmpire(t *testing.T) {
 	topology := NewBootstrapTopology(1)
 
 	left := loginticket.Character{MapIndex: 1, Empire: 3}
 	sameEmpireOtherMap := loginticket.Character{MapIndex: 42, Empire: 3}
-	otherEmpire := loginticket.Character{MapIndex: 42, Empire: 1}
-	zeroEmpire := loginticket.Character{MapIndex: 42, Empire: 0}
+	otherEmpire := loginticket.Character{MapIndex: 1, Empire: 1}
+	zeroEmpire := loginticket.Character{MapIndex: 1, Empire: 0}
 
-	if !topology.SharesShoutScope(left, sameEmpireOtherMap) {
-		t.Fatalf("expected same-empire peers on the local channel to share shout scope across maps")
+	if topology.SharesShoutScope(left, sameEmpireOtherMap) {
+		t.Fatalf("did not expect shout scope across maps")
 	}
 	if topology.SharesShoutScope(left, otherEmpire) {
 		t.Fatalf("did not expect different empires to share shout scope")

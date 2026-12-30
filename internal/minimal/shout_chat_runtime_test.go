@@ -25,15 +25,19 @@ func TestShoutChannelFanout(t *testing.T) {
 		return peer{entity, c, q}
 	}
 	sender := join("Sender", 1, 1, 1)
-	same := join("Same", 2, 1, 2)
+	same := join("Same", 2, 1, 1)
 	remote := join("Remote", 3, 1, 1)
 	enemy := join("Enemy", 4, 2, 1)
-	missing := join("Missing", 5, 1, 3)
+	missing := join("Missing", 5, 1, 1)
+	otherMap := join("OtherMap", 8, 1, 3)
+	alias := join("Alias", 9, 1, 0)
+	disconnected := join("Disconnected", 10, 1, 1)
 	zero := join("Zero", 6, 0, 1)
 	dead := join("Dead", 7, 1, 1)
 	dead.ch.Points[bootstrapPlayerPointValueIndex] = 0
 	r.UpdateCharacter(dead.id, dead.ch)
-	for _, p := range []peer{sender, same, remote, enemy, missing, zero, dead} {
+	r.Leave(disconnected.id)
+	for _, p := range []peer{sender, same, remote, enemy, missing, zero, dead, otherMap, alias, disconnected} {
 		p.q.flush()
 	}
 	// Synthetic remote session exercises the isolation guard: production admission rejects it.
@@ -44,7 +48,7 @@ func TestShoutChannelFanout(t *testing.T) {
 	for _, tc := range []struct {
 		p    peer
 		want bool
-	}{{sender, false}, {same, true}, {remote, false}, {enemy, false}, {missing, true}, {zero, false}, {dead, false}} {
+	}{{sender, false}, {same, true}, {remote, false}, {enemy, false}, {missing, true}, {zero, false}, {dead, false}, {otherMap, false}, {alias, true}, {disconnected, false}} {
 		got := tc.p.q.flush()
 		if tc.want {
 			if len(got) != 1 || !bytes.Equal(got[0], frame) {
@@ -56,7 +60,7 @@ func TestShoutChannelFanout(t *testing.T) {
 	}
 	r.sessionChannels[sender.id] = 2
 	r.EnqueueToOtherSessionsInEmpire(sender.id, sender.ch, [][]byte{frame})
-	for _, p := range []peer{sender, same, remote, enemy, missing, zero, dead} {
+	for _, p := range []peer{sender, same, remote, enemy, missing, zero, dead, otherMap, alias, disconnected} {
 		if got := p.q.flush(); len(got) != 0 {
 			t.Errorf("remote origin reached %s: %q", p.ch.Name, got)
 		}

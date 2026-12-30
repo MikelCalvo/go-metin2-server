@@ -73,7 +73,7 @@ func (t BootstrapTopology) SharesTalkingChatScope(left loginticket.Character, ri
 }
 
 func (t BootstrapTopology) SharesShoutScope(left loginticket.Character, right loginticket.Character) bool {
-	return left.Empire != 0 && left.Empire == right.Empire && t.EffectiveChannelID(left) == t.EffectiveChannelID(right)
+	return left.Empire != 0 && left.Empire == right.Empire && t.EffectiveChannelID(left) == t.EffectiveChannelID(right) && t.EffectiveMapIndex(left) == t.EffectiveMapIndex(right)
 }
 
 func (t BootstrapTopology) SharesGuildChatScope(left loginticket.Character, right loginticket.Character) bool {
