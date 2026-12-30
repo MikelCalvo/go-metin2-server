@@ -236,6 +236,21 @@ func TestGameSessionFlowSameMapMoveRefreshesOwnerAndPeerSpeedAfterAck(t *testing
 	}
 }
 
+func assertOwnerSyncAckWithSpeed(t *testing.T, frames [][]byte) {
+	t.Helper()
+	if len(frames) != 2 {
+		t.Fatalf("expected sync ack then speed, got %d frames", len(frames))
+	}
+	ack, err := movep.DecodeSyncPositionAck(decodeSingleFrame(t, frames[0]))
+	if err != nil || len(ack.Elements) != 1 {
+		t.Fatalf("invalid sync ack: %+v, err=%v", ack, err)
+	}
+	speed, err := worldproto.DecodeChangeSpeed(decodeSingleFrame(t, frames[1]))
+	if err != nil || speed.VID != ack.Elements[0].VID || speed.MovingSpeed != worldproto.BootstrapCharacterMovingSpeed {
+		t.Fatalf("invalid sync speed: %+v, err=%v", speed, err)
+	}
+}
+
 // ownerMoveAckWithSpeed keeps existing movement regressions strict about the new
 // self-only companion while leaving peer, visibility and state assertions intact.
 func ownerMoveAckWithSpeed(t *testing.T, frames [][]byte) bool {

@@ -14274,9 +14274,7 @@ func TestNewGameSessionFactoryDoesNotQueuePeerSyncPositionAcrossMaps(t *testing.
 	if err != nil {
 		t.Fatalf("unexpected sync_position error: %v", err)
 	}
-	if len(syncOut) != 1 {
-		t.Fatalf("expected 1 self sync_position ack frame, got %d", len(syncOut))
-	}
+	assertOwnerSyncAckWithSpeed(t, syncOut)
 
 	peerSync := flushServerFrames(t, flowOne)
 	if len(peerSync) != 0 {
@@ -14306,8 +14304,12 @@ func TestNewGameSessionFactoryQueuesPeerSyncPositionForVisiblePlayers(t *testing
 	if err != nil {
 		t.Fatalf("unexpected sync_position error: %v", err)
 	}
-	if len(syncOut) != 1 {
-		t.Fatalf("expected 1 self sync_position ack frame, got %d", len(syncOut))
+	if len(syncOut) != 2 {
+		t.Fatalf("expected self sync_position ack then speed, got %d frames", len(syncOut))
+	}
+	speed, err := worldproto.DecodeChangeSpeed(decodeSingleFrame(t, syncOut[1]))
+	if err != nil || speed.VID != peerTwo.VID || speed.MovingSpeed != worldproto.BootstrapCharacterMovingSpeed {
+		t.Fatalf("unexpected self sync speed: %+v, err=%v", speed, err)
 	}
 	selfAck, err := movep.DecodeSyncPositionAck(decodeSingleFrame(t, syncOut[0]))
 	if err != nil {
@@ -14372,9 +14374,7 @@ func TestNewGameSessionFactoryRadiusAOISyncPositionIntoRangeBootstrapsPeerVisibi
 	if err != nil {
 		t.Fatalf("unexpected sync_position error: %v", err)
 	}
-	if len(syncOut) != 1 {
-		t.Fatalf("expected 1 self sync_position ack frame, got %d", len(syncOut))
-	}
+	assertOwnerSyncAckWithSpeed(t, syncOut)
 
 	peerEntry := flushServerFrames(t, flowOne)
 	if len(peerEntry) != 3 {
@@ -14433,9 +14433,7 @@ func TestNewGameSessionFactoryRadiusAOISyncPositionIntoRangeBootstrapsStaticActo
 	if err != nil {
 		t.Fatalf("unexpected sync_position error: %v", err)
 	}
-	if len(syncOut) != 1 {
-		t.Fatalf("expected 1 self sync_position ack frame, got %d", len(syncOut))
-	}
+	assertOwnerSyncAckWithSpeed(t, syncOut)
 
 	originEntry := flushServerFrames(t, flowOne)
 	if len(originEntry) != 3 {
@@ -14497,9 +14495,7 @@ func TestNewGameSessionFactoryRadiusAOISyncPositionOutOfRangeRemovesPeerVisibili
 	if err != nil {
 		t.Fatalf("unexpected sync_position error: %v", err)
 	}
-	if len(syncOut) != 1 {
-		t.Fatalf("expected 1 self sync_position ack frame, got %d", len(syncOut))
-	}
+	assertOwnerSyncAckWithSpeed(t, syncOut)
 
 	peerExit := flushServerFrames(t, flowOne)
 	if len(peerExit) != 1 {
@@ -14561,9 +14557,7 @@ func TestNewGameSessionFactoryRadiusAOISyncPositionOutOfRangeRemovesStaticActorV
 	if err != nil {
 		t.Fatalf("unexpected sync_position error: %v", err)
 	}
-	if len(syncOut) != 1 {
-		t.Fatalf("expected 1 self sync_position ack frame, got %d", len(syncOut))
-	}
+	assertOwnerSyncAckWithSpeed(t, syncOut)
 
 	originExit := flushServerFrames(t, flowOne)
 	if len(originExit) != 1 {
@@ -20883,9 +20877,7 @@ func TestGameSessionFlowPracticeMobRadiusAOIPeerSyncOutOfRangeSkipsZeroHPOwnerRe
 	if err != nil {
 		t.Fatalf("unexpected sync_position error after owner reached zero HP: %v", err)
 	}
-	if len(syncOut) != 1 {
-		t.Fatalf("expected 1 self sync_position ack frame after owner reached zero HP, got %d", len(syncOut))
-	}
+	assertOwnerSyncAckWithSpeed(t, syncOut)
 	if queued := flushServerFrames(t, ownerFlow); len(queued) != 0 {
 		t.Fatalf("expected zero-HP owner to receive no queued peer delete frame after later sync_position out of AOI, got %d", len(queued))
 	}
@@ -21327,9 +21319,7 @@ func TestGameSessionFlowPracticeMobPeerSyncPositionIntoRangeSkipsZeroHPOwnerReci
 	if err != nil {
 		t.Fatalf("unexpected sync_position error after zero-HP owner floor: %v", err)
 	}
-	if len(syncOut) != 1 {
-		t.Fatalf("expected 1 self sync_position ack frame after zero-HP owner floor, got %d", len(syncOut))
-	}
+	assertOwnerSyncAckWithSpeed(t, syncOut)
 	if queued := flushServerFrames(t, ownerFlow); len(queued) != 0 {
 		t.Fatalf("expected zero-HP owner to receive no queued peer-entry frames when a later peer syncs into visibility, got %d", len(queued))
 	}
@@ -21589,9 +21579,7 @@ func TestGameSessionFlowPracticeMobPeerSyncPositionWithinVisibleSetSkipsZeroHPOw
 	if err != nil {
 		t.Fatalf("unexpected sync_position error after zero-HP owner floor: %v", err)
 	}
-	if len(syncOut) != 1 {
-		t.Fatalf("expected 1 self sync_position ack frame after zero-HP owner floor, got %d", len(syncOut))
-	}
+	assertOwnerSyncAckWithSpeed(t, syncOut)
 	if queued := flushServerFrames(t, ownerFlow); len(queued) != 0 {
 		t.Fatalf("expected zero-HP owner to receive no queued peer SYNC_POSITION_ACK frames when a later peer syncs within the same visible set, got %d", len(queued))
 	}
@@ -39330,9 +39318,7 @@ func TestGameSessionFlowSyncPositionClosesMerchantWindowWhenMerchantLeavesIntera
 	if err != nil {
 		t.Fatalf("unexpected sync-position error with open merchant window: %v", err)
 	}
-	if len(syncOut) != 1 {
-		t.Fatalf("expected sync-position away from merchant to keep only the immediate self ack, got %d frames", len(syncOut))
-	}
+	assertOwnerSyncAckWithSpeed(t, syncOut)
 	syncAck, err := movep.DecodeSyncPositionAck(decodeSingleFrame(t, syncOut[0]))
 	if err != nil {
 		t.Fatalf("decode sync-position ack before merchant movement close: %v", err)
@@ -54449,9 +54435,7 @@ func TestGameSessionFlowPracticeMobRespawnWatcherSyncClearReleasesSecondWatcher(
 	if err != nil {
 		t.Fatalf("unexpected watcher sync-position error before post-respawn sync-position release: %v", err)
 	}
-	if len(syncOut) != 1 {
-		t.Fatalf("expected 1 immediate watcher sync-position ack frame after syncing out of post-respawn target range, got %d frames", len(syncOut))
-	}
+	assertOwnerSyncAckWithSpeed(t, syncOut)
 	queuedClear := flushServerFrames(t, watcherFlow)
 	if len(queuedClear) != 2 {
 		t.Fatalf("expected target clear and marker delete after post-respawn sync-position release, got %d frames", len(queuedClear))
@@ -54725,9 +54709,7 @@ func TestGameSessionFlowPracticeMobDelayedServerOriginRetaliationStopsAfterSyncP
 	if err != nil {
 		t.Fatalf("unexpected sync-position error before sync-position-clear retaliation stop test: %v", err)
 	}
-	if len(syncOut) != 1 {
-		t.Fatalf("expected 1 immediate self sync-position ack frame after moving out of target range, got %d frames", len(syncOut))
-	}
+	assertOwnerSyncAckWithSpeed(t, syncOut)
 	queuedClear := flushServerFrames(t, flow)
 	if len(queuedClear) != 2 {
 		t.Fatalf("expected target clear and marker delete after sync-position moved out of range, got %d frames", len(queuedClear))

@@ -314,9 +314,7 @@ func assertPostFloorSyncPositionRecovered(t *testing.T, ownerFlow, peerFlow serv
 	if err != nil {
 		t.Fatalf("unexpected %s SYNC_POSITION recovery: %v", context, err)
 	}
-	if len(syncOut) == 0 {
-		t.Fatalf("expected %s SYNC_POSITION to emit self SYNC_POSITION_ACK, got %d frames", context, len(syncOut))
-	}
+	assertOwnerSyncAckWithSpeed(t, syncOut)
 	selfAck, err := movep.DecodeSyncPositionAck(decodeSingleFrame(t, syncOut[0]))
 	if err != nil {
 		t.Fatalf("decode %s self SYNC_POSITION_ACK: %v", context, err)

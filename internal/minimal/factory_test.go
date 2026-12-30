@@ -7369,9 +7369,7 @@ func TestNewGameSessionFactorySynchronizesTheSelectedCharacterInGame(t *testing.
 	if err != nil {
 		t.Fatalf("unexpected sync position error: %v", err)
 	}
-	if len(syncOut) != 1 {
-		t.Fatalf("expected 1 sync frame, got %d", len(syncOut))
-	}
+	assertOwnerSyncAckWithSpeed(t, syncOut)
 	ack, err := movep.DecodeSyncPositionAck(decodeSingleFrame(t, syncOut[0]))
 	if err != nil {
 		t.Fatalf("decode sync position ack: %v", err)

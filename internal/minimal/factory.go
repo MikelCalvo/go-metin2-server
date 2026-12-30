@@ -7829,6 +7829,12 @@ func newGameRuntimeWithOptionalGroundSQL(cfg config.Service, store loginticket.S
 							// Last, so it follows every frame this SYNC_POSITION already queued.
 							sharedWorld.queueOwnerMovementMarkerUpdate(sharedWorldID, retainedMarkerVID, retainedMarkerSnapshot, pending)
 						}
+						if liveSharedWorld {
+							return gameflow.SyncPositionResult{Accepted: true, Frames: [][]byte{
+								movep.EncodeSyncPositionAck(ack),
+								worldproto.EncodeChangeSpeed(ticketChangeSpeedPacket(selected)),
+							}}
+						}
 						return gameflow.SyncPositionResult{Accepted: true, Synchronization: ack}
 					}
 					return gameflow.SyncPositionResult{Accepted: false}

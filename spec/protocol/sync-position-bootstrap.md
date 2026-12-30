@@ -23,6 +23,9 @@ The current project-owned bootstrap behavior in `GAME` is:
 3. the server filters the payload to the selected character VID
 4. the server updates the selected character coordinates in the bootstrap runtime
 5. the server emits one deterministic `SYNC_POSITION` response with that selected character position
+6. for an accepted same-map sync, the owner receives exactly one `CHANGE_SPEED` for that VID at bootstrap moving speed 150 immediately after the acknowledgement; peers receive no speed companion
+
+Persistence, visibility transitions, and existing peer sync frames are unchanged. Rejected, zero-HP, stale-session and transfer-trigger attempts add no speed frame; a transfer retains its existing burst. No new speed formula or scheduler is implied.
 
 This slice is intentionally narrow:
 - only the selected character is reconciled
