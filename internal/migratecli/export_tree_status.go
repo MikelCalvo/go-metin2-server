@@ -13,6 +13,7 @@ import (
 	"unicode/utf8"
 
 	"github.com/MikelCalvo/go-metin2-server/internal/accountstore"
+	"github.com/MikelCalvo/go-metin2-server/internal/cubestore"
 	"github.com/MikelCalvo/go-metin2-server/internal/itemstore"
 	"github.com/MikelCalvo/go-metin2-server/internal/loginticket"
 	"github.com/MikelCalvo/go-metin2-server/internal/queststate"
@@ -54,6 +55,7 @@ type exportTreeKindStatus struct {
 }
 
 type exportTreeStatus struct {
+	CubeRecipeState                    *exportTreeKindStatus  `json:"cube_recipe_state,omitempty"`
 	Format                             string                 `json:"format"`
 	Present                            bool                   `json:"present"`
 	ExportTree                         string                 `json:"export_tree,omitempty"`
@@ -83,6 +85,9 @@ func runExportTreeStatus(args []string, stdout io.Writer, stderr io.Writer) int 
 	flags := flag.NewFlagSet("export-tree-status", flag.ContinueOnError)
 	flags.SetOutput(stderr)
 	var exportTree string
+	var requireCubeQuarantine, requireCubeImport bool
+	flags.BoolVar(&requireCubeQuarantine, "require-cube-quarantine-complete", false, "require cube quarantine")
+	flags.BoolVar(&requireCubeImport, "require-cube-import-result-artifacts-complete", false, "require cube import artifacts")
 	var requireQuarantineComplete bool
 	var requireTwoPhaseWipeArtifactsComplete bool
 	var requireImportResultArtifactsComplete bool
@@ -121,6 +126,7 @@ func runExportTreeStatus(args []string, stdout io.Writer, stderr io.Writer) int 
 		return exitError
 	}
 	if err := enforceExportTreeStatusRequireGates(status, exportTreeStatusRequireGates{
+		CubeQuarantine: requireCubeQuarantine, CubeImport: requireCubeImport,
 		QuarantineComplete:               requireQuarantineComplete,
 		TwoPhaseWipeArtifactsComplete:    requireTwoPhaseWipeArtifactsComplete,
 		ImportResultArtifactsComplete:    requireImportResultArtifactsComplete,
@@ -137,6 +143,8 @@ func runExportTreeStatus(args []string, stdout io.Writer, stderr io.Writer) int 
 }
 
 type exportTreeStatusRequireGates struct {
+	CubeQuarantine                   bool
+	CubeImport                       bool
 	QuarantineComplete               bool
 	TwoPhaseWipeArtifactsComplete    bool
 	ImportResultArtifactsComplete    bool
@@ -148,6 +156,12 @@ type exportTreeStatusRequireGates struct {
 }
 
 func enforceExportTreeStatusRequireGates(status exportTreeStatus, gates exportTreeStatusRequireGates) error {
+	if gates.CubeQuarantine && (!status.Present || status.CubeRecipeState == nil || !status.CubeRecipeState.Quarantine.Present) {
+		return fmt.Errorf("%w: cube quarantine incomplete", ErrExportTreeStatus)
+	}
+	if gates.CubeImport && (!status.Present || status.CubeRecipeState == nil || !status.CubeRecipeState.ImportResult.Present || !status.CubeRecipeState.ImportResultStatus.Present) {
+		return fmt.Errorf("%w: cube import artifacts incomplete", ErrExportTreeStatus)
+	}
 	if !gates.QuarantineComplete &&
 		!gates.TwoPhaseWipeArtifactsComplete &&
 		!gates.ImportResultArtifactsComplete &&
@@ -316,6 +330,11 @@ func inspectExportTreeStatus(exportTree string) (exportTreeStatus, error) {
 		status.Kinds = append(status.Kinds, kindStatus)
 	}
 
+	cube, err := inspectCubeExportTree(normalizedTree)
+	if err != nil {
+		return exportTreeStatus{}, err
+	}
+	status.CubeRecipeState = &cube
 	applyExportTreeStatusAggregates(&status)
 	return status, nil
 }
@@ -498,6 +517,8 @@ func inspectExportTreeImportResultArtifact(kind, absPath, relPath string) (expor
 
 func importResultOutcomeFromDecoded(kind string, result any) (exportTreeImportResultOutcome, error) {
 	switch typed := result.(type) {
+	case cubestore.CubeRecipeStateImportResult:
+		return exportTreeImportResultOutcome{Replaced: typed.Replaced, RowCount: typed.RecipeCount}, nil
 	case accountstore.AccountCharacterRosterImportResult:
 		return exportTreeImportResultOutcome{Replaced: typed.Replaced, RowCount: typed.CharacterCount}, nil
 	case accountstore.CharacterItemStateImportResult:
@@ -617,5 +638,6 @@ func decodeStrictExportTreeStatusJSON(raw []byte, dest any, label string) error 
 
 func printExportTreeStatusUsage(w io.Writer) {
 	fmt.Fprintln(w, "export-tree-status usage:")
+	fmt.Fprintln(w, "  cube gates: --require-cube-quarantine-complete --require-cube-import-result-artifacts-complete (separate from ten-kind gates)")
 	fmt.Fprintln(w, "  metin2-migrate export-tree-status --export-tree <absolute-path> [--require-quarantine-complete] [--require-two-phase-wipe-artifacts-complete] [--require-import-result-artifacts-complete] [--require-wipe-import-artifacts-complete] [--require-import-result-outcomes-complete] [--require-import-result-all-replaced] [--require-wipe-import-result-outcomes-complete] [--require-wipe-import-result-all-replaced]")
 }

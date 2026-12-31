@@ -23,6 +23,9 @@ func runExportTreeStatusStatus(args []string, stdout io.Writer, stderr io.Writer
 	flags := flag.NewFlagSet("export-tree-status-status", flag.ContinueOnError)
 	flags.SetOutput(stderr)
 	var exportTreeStatusPath string
+	var requireCubeQuarantine, requireCubeImport bool
+	flags.BoolVar(&requireCubeQuarantine, "require-cube-quarantine-complete", false, "require cube quarantine")
+	flags.BoolVar(&requireCubeImport, "require-cube-import-result-artifacts-complete", false, "require cube import artifacts")
 	var requireQuarantineComplete bool
 	var requireTwoPhaseWipeArtifactsComplete bool
 	var requireImportResultArtifactsComplete bool
@@ -56,6 +59,7 @@ func runExportTreeStatusStatus(args []string, stdout io.Writer, stderr io.Writer
 	}
 
 	gates := exportTreeStatusRequireGates{
+		CubeQuarantine: requireCubeQuarantine, CubeImport: requireCubeImport,
 		QuarantineComplete:               requireQuarantineComplete,
 		TwoPhaseWipeArtifactsComplete:    requireTwoPhaseWipeArtifactsComplete,
 		ImportResultArtifactsComplete:    requireImportResultArtifactsComplete,
@@ -108,7 +112,7 @@ func validateRetainedExportTreeStatus(status exportTreeStatus) error {
 		return fmt.Errorf("%w: unexpected format %q", ErrExportTreeStatus, status.Format)
 	}
 	if !status.Present {
-		if status.ExportTree != "" ||
+		if status.CubeRecipeState != nil || status.ExportTree != "" ||
 			status.KindCount != 0 ||
 			status.QuarantinePresentCount != 0 ||
 			status.QuarantineComplete ||
@@ -140,6 +144,11 @@ func validateRetainedExportTreeStatus(status exportTreeStatus) error {
 	}
 	if normalizedTree != status.ExportTree {
 		return fmt.Errorf("%w: export_tree must be an absolute cleaned path", ErrExportTreeStatus)
+	}
+	if status.CubeRecipeState != nil {
+		if err := validateRetainedCubeTree(status.CubeRecipeState); err != nil {
+			return err
+		}
 	}
 	if status.KindCount != len(exportQuarantineKinds) || len(status.Kinds) != len(exportQuarantineKinds) {
 		return fmt.Errorf("%w: kind_count mismatch", ErrExportTreeStatus)
@@ -229,5 +238,6 @@ func validateRetainedExportTreeStatus(status exportTreeStatus) error {
 
 func printExportTreeStatusStatusUsage(w io.Writer) {
 	fmt.Fprintln(w, "export-tree-status-status usage:")
+	fmt.Fprintln(w, "  cube gates: --require-cube-quarantine-complete --require-cube-import-result-artifacts-complete (separate from ten-kind gates)")
 	fmt.Fprintln(w, "  metin2-migrate export-tree-status-status --export-tree-status <path> [--require-quarantine-complete] [--require-two-phase-wipe-artifacts-complete] [--require-import-result-artifacts-complete] [--require-wipe-import-artifacts-complete] [--require-import-result-outcomes-complete] [--require-import-result-all-replaced] [--require-wipe-import-result-outcomes-complete] [--require-wipe-import-result-all-replaced]")
 }

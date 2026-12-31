@@ -165,3 +165,15 @@ go test -tags=sqlite_harness ./db/migrations ./internal/cubestore -count=1 \
   -run 'TestSQLiteHarness(AppliesCatalogAndReadsLedgerSnapshot|CubeRecipeStateImport)'
 git diff --check
 ```
+# Offline export-tree cube inspection contract
+
+The inspector reports `cube_recipe_state` separately from the ten legacy kinds:
+their counts, completeness and existing gates retain their exact meaning. A present
+tree always reports the cube child and its quarantine, import-result, and retained
+import-result-status presence; an absent child is not complete. The opt-in
+`--require-cube-quarantine-complete` requires its quarantine and
+`--require-cube-import-result-artifacts-complete` requires both import artifacts.
+Both fail closed for absent trees and children. Cube is not a two-phase wipe kind.
+Retained snapshots remain readable when the separate cube field is absent, but cube
+gates fail in that case. Existing quarantine and import-status validation, including
+identity, checksum and symlink rejection, applies; output contains metadata only.
