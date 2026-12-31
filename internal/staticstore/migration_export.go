@@ -40,6 +40,8 @@ const (
 	// 0020 reaction_delay_ms that ImportStaticActorContentState also inserts.
 	StaticActorCombatProfileReactionDelayMigrationVersion = 20
 	StaticActorCombatProfileReactionDelayMigrationName    = "static_actor_combat_profile_reaction_delay"
+	StaticActorCombatProfileRoamDelayMigrationVersion     = 32
+	StaticActorCombatProfileRoamDelayMigrationName        = "static_actor_combat_profile_roam_delay"
 )
 
 // StaticActorContentStateExport is a deterministic, schema-shaped projection of
@@ -183,6 +185,7 @@ type StaticActorCombatProfileRow struct {
 	ChaseDelayMs          int64  `json:"chase_delay_ms"`
 	ReturnDelayMs         int64  `json:"return_delay_ms"`
 	HomewardDelayMs       int64  `json:"homeward_delay_ms"`
+	RoamDelayMs           int64  `json:"roam_delay_ms,omitempty"`
 	MaxStep               int32  `json:"max_step"`
 	ReactionDelayMs       int64  `json:"reaction_delay_ms"`
 	RetaliationPointDelta int32  `json:"retaliation_point_delta"`
@@ -461,6 +464,7 @@ func staticActorCombatProfileRowForExport(profile worldruntime.StaticActorCombat
 		ChaseDelayMs:          profile.ChaseDelayMs,
 		ReturnDelayMs:         profile.ReturnDelayMs,
 		HomewardDelayMs:       profile.HomewardDelayMs,
+		RoamDelayMs:           profile.RoamDelayMs,
 		MaxStep:               profile.MaxStep,
 		ReactionDelayMs:       profile.ReactionDelayMs,
 		RetaliationPointDelta: profile.RetaliationPointDelta,

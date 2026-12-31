@@ -267,6 +267,7 @@ func TestRunImportExportImportsEmptyExportsAgainstRegisteredDriver(t *testing.T)
 					ledgerEntry(staticstore.StaticActorCombatProfileHomewardDelayMigrationVersion),
 					ledgerEntry(staticstore.StaticActorCombatProfileMaxStepMigrationVersion),
 					ledgerEntry(staticstore.StaticActorCombatProfileReactionDelayMigrationVersion),
+					ledgerEntry(staticstore.StaticActorCombatProfileRoamDelayMigrationVersion),
 				}
 			}
 			if tc.kind == "item-template-state" {
@@ -1007,6 +1008,7 @@ func TestRunImportExportStaticActorContentStateScopedReplaceSetsReplaced(t *test
 		ledgerEntry(staticstore.StaticActorCombatProfileHomewardDelayMigrationVersion),
 		ledgerEntry(staticstore.StaticActorCombatProfileMaxStepMigrationVersion),
 		ledgerEntry(staticstore.StaticActorCombatProfileReactionDelayMigrationVersion),
+		ledgerEntry(staticstore.StaticActorCombatProfileRoamDelayMigrationVersion),
 	})
 
 	var stdout bytes.Buffer

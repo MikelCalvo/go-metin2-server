@@ -213,6 +213,9 @@ func validCombatProfileSnapshot(profile worldruntime.StaticActorCombatProfileSna
 	if _, ok := worldruntime.StaticActorCombatProfileHomewardDelay(profile.HomewardDelayMs); !ok {
 		return false
 	}
+	if _, ok := worldruntime.StaticActorCombatProfileRoamDelay(profile.RoamDelayMs); !ok {
+		return false
+	}
 	if !worldruntime.ValidStaticActorCombatProfileMaxStep(profile.MaxStep) {
 		return false
 	}
@@ -260,6 +263,7 @@ func combatProfileSnapshotMatchesDefaults(snapshot worldruntime.StaticActorComba
 		candidateDefaults.ChaseDelay == defaults.ChaseDelay &&
 		candidateDefaults.ReturnDelay == defaults.ReturnDelay &&
 		candidateDefaults.HomewardDelay == defaults.HomewardDelay &&
+		candidateDefaults.RoamDelay == defaults.RoamDelay &&
 		candidateDefaults.MaxStep == defaults.MaxStep &&
 		candidateDefaults.ReactionDelay == defaults.ReactionDelay &&
 		candidateDefaults.RetaliationPointDelta == defaults.RetaliationPointDelta &&
@@ -284,6 +288,10 @@ func combatProfileSnapshotDefaults(snapshot worldruntime.StaticActorCombatProfil
 		return worldruntime.StaticActorCombatProfileDefaults{}, false
 	}
 	homewardDelay, ok := worldruntime.StaticActorCombatProfileHomewardDelay(snapshot.HomewardDelayMs)
+	if !ok {
+		return worldruntime.StaticActorCombatProfileDefaults{}, false
+	}
+	roamDelay, ok := worldruntime.StaticActorCombatProfileRoamDelay(snapshot.RoamDelayMs)
 	if !ok {
 		return worldruntime.StaticActorCombatProfileDefaults{}, false
 	}
@@ -316,6 +324,7 @@ func combatProfileSnapshotDefaults(snapshot worldruntime.StaticActorCombatProfil
 		ChaseDelay:            chaseDelay,
 		ReturnDelay:           returnDelay,
 		HomewardDelay:         homewardDelay,
+		RoamDelay:             roamDelay,
 		MaxStep:               snapshot.MaxStep,
 		ReactionDelay:         reactionDelay,
 		RetaliationPointDelta: snapshot.RetaliationPointDelta,

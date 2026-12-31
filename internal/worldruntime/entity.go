@@ -128,6 +128,7 @@ type StaticActorCombatProfileDefaults struct {
 	ChaseDelay            time.Duration
 	ReturnDelay           time.Duration
 	HomewardDelay         time.Duration
+	RoamDelay             time.Duration
 	MaxStep               int32
 	ReactionDelay         time.Duration
 	RetaliationPointDelta int32
@@ -148,6 +149,7 @@ type StaticActorCombatProfileSnapshot struct {
 	ChaseDelayMs          int64                  `json:"chase_delay_ms,omitempty"`
 	ReturnDelayMs         int64                  `json:"return_delay_ms,omitempty"`
 	HomewardDelayMs       int64                  `json:"homeward_delay_ms,omitempty"`
+	RoamDelayMs           int64                  `json:"roam_delay_ms,omitempty"`
 	MaxStep               int32                  `json:"max_step,omitempty"`
 	ReactionDelayMs       int64                  `json:"reaction_delay_ms,omitempty"`
 	RetaliationPointDelta int32                  `json:"retaliation_point_delta,omitempty"`
@@ -182,6 +184,9 @@ func RegisterStaticActorCombatProfile(profile string, defaults StaticActorCombat
 		return false
 	}
 	if !ValidStaticActorCombatProfileHomewardDelay(defaults.HomewardDelay) {
+		return false
+	}
+	if !ValidStaticActorCombatProfileRoamDelay(defaults.RoamDelay) {
 		return false
 	}
 	if !ValidStaticActorCombatProfileMaxStep(defaults.MaxStep) {
@@ -274,6 +279,7 @@ func staticActorCombatProfileSnapshot(profile string, defaults StaticActorCombat
 		ChaseDelayMs:          defaults.ChaseDelay.Milliseconds(),
 		ReturnDelayMs:         defaults.ReturnDelay.Milliseconds(),
 		HomewardDelayMs:       defaults.HomewardDelay.Milliseconds(),
+		RoamDelayMs:           defaults.RoamDelay.Milliseconds(),
 		MaxStep:               defaults.MaxStep,
 		ReactionDelayMs:       defaults.ReactionDelay.Milliseconds(),
 		DeathReward:           defaults.DeathReward.Clone(),
@@ -302,6 +308,7 @@ func StaticActorCombatProfileDefaultsFromSnapshot(snapshot StaticActorCombatProf
 		ChaseDelay:            time.Duration(snapshot.ChaseDelayMs) * time.Millisecond,
 		ReturnDelay:           time.Duration(snapshot.ReturnDelayMs) * time.Millisecond,
 		HomewardDelay:         time.Duration(snapshot.HomewardDelayMs) * time.Millisecond,
+		RoamDelay:             time.Duration(snapshot.RoamDelayMs) * time.Millisecond,
 		MaxStep:               snapshot.MaxStep,
 		ReactionDelay:         time.Duration(snapshot.ReactionDelayMs) * time.Millisecond,
 		RetaliationPointDelta: snapshot.RetaliationPointDelta,
@@ -570,6 +577,25 @@ func EffectiveStaticActorSpawnHomewardDelay(profile string) time.Duration {
 // and returns its effective spawn homeward delay.
 func EffectiveStaticActorSpawnHomewardDelayForActor(actor StaticEntity) time.Duration {
 	return EffectiveStaticActorSpawnHomewardDelay(staticActorCombatProfile(actor.CombatProfile, actor.CombatKind))
+}
+
+func ValidStaticActorCombatProfileRoamDelay(delay time.Duration) bool {
+	return delay == 0 || (delay >= 250*time.Millisecond && delay <= 60*time.Second)
+}
+
+func StaticActorCombatProfileRoamDelay(ms int64) (time.Duration, bool) {
+	if ms != 0 && (ms < 250 || ms > 60000) {
+		return 0, false
+	}
+	return time.Duration(ms) * time.Millisecond, true
+}
+
+func EffectiveStaticActorSpawnRoamDelay(profile string) time.Duration {
+	defaults, ok := BootstrapStaticActorCombatProfileDefaults(strings.TrimSpace(profile))
+	if !ok || !ValidStaticActorCombatProfileRoamDelay(defaults.RoamDelay) {
+		return 0
+	}
+	return defaults.RoamDelay
 }
 
 // ValidStaticActorCombatProfileMaxStep accepts omitted/zero (bootstrap default)

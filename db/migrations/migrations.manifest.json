@@ -248,6 +248,14 @@
       "down_path": "0031_cube_recipe_state.down.sql",
       "up_sha256": "cc7aec98ba728d7fe1dfd2d62b53b92cac9fe77fcad548a42ca42a04a1c65a4d",
       "down_sha256": "905f3a77440d946bdd9dcdca928ec146e06048c06cd1481ff30287dd50de6f66"
+    },
+    {
+      "version": 32,
+      "name": "static_actor_combat_profile_roam_delay",
+      "up_path": "0032_static_actor_combat_profile_roam_delay.up.sql",
+      "down_path": "0032_static_actor_combat_profile_roam_delay.down.sql",
+      "up_sha256": "8957d4450b98352b66662cdbb7b718ded79dd1290c38746d167c6d9e6a91c7f0",
+      "down_sha256": "03f373a3daeece6aff90fa71df8c3cc62446e1793624312c2ade46c0d0c7e56a"
     }
   ]
 }

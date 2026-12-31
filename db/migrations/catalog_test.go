@@ -1370,7 +1370,7 @@ func TestCatalogSummaryUsesBuiltInCatalog(t *testing.T) {
 	if err != nil {
 		t.Fatalf("built-in catalog summary: %v", err)
 	}
-	if summary.Format != CatalogSummaryFormat || summary.LatestVersion < 31 {
+	if summary.Format != CatalogSummaryFormat || summary.LatestVersion != 32 {
 		t.Fatalf("unexpected built-in catalog summary: %#v", summary)
 	}
 	if len(summary.Migrations) != summary.LatestVersion {
@@ -1380,7 +1380,7 @@ func TestCatalogSummaryUsesBuiltInCatalog(t *testing.T) {
 		t.Fatalf("unexpected first built-in catalog summary row: %#v", summary.Migrations[0])
 	}
 	latest := summary.Migrations[len(summary.Migrations)-1]
-	if latest.Version != summary.LatestVersion || latest.Name != "cube_recipe_state" {
+	if latest.Version != summary.LatestVersion || latest.Name != "static_actor_combat_profile_roam_delay" || latest.UpPath != "0032_static_actor_combat_profile_roam_delay.up.sql" {
 		t.Fatalf("unexpected latest built-in catalog summary row: %#v", latest)
 	}
 }

@@ -529,6 +529,7 @@ func combatProfileFromContentStateRow(row StaticActorCombatProfileRow) (worldrun
 		ChaseDelayMs:          row.ChaseDelayMs,
 		ReturnDelayMs:         row.ReturnDelayMs,
 		HomewardDelayMs:       row.HomewardDelayMs,
+		RoamDelayMs:           row.RoamDelayMs,
 		MaxStep:               row.MaxStep,
 		ReactionDelayMs:       row.ReactionDelayMs,
 		RetaliationPointDelta: row.RetaliationPointDelta,

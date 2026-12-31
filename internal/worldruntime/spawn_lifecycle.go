@@ -245,6 +245,32 @@ func PlanStaticActorSpawnLeashHomewardStep(actor StaticEntity, radius int32, max
 	return plan, true
 }
 
+// SpawnLeashRoamStepPlan describes one non-mutating at-home wander step.
+type SpawnLeashRoamStepPlan struct {
+	Evaluation SpawnLeashEvaluation
+	Next       Position
+	Complete   bool
+}
+
+func PlanStaticActorSpawnLeashRoamStep(actor StaticEntity, radius, maxStep int32) (SpawnLeashRoamStepPlan, bool) {
+	if maxStep <= 0 {
+		return SpawnLeashRoamStepPlan{}, false
+	}
+	evaluation, ok := EvaluateStaticActorCurrentSpawnLeash(actor, radius)
+	if !ok || evaluation.ReturnRequired || evaluation.Status != SpawnLeashStatusAtHome {
+		return SpawnLeashRoamStepPlan{}, false
+	}
+	x := int64(evaluation.Home.X) + int64(maxStep)
+	if x > int64(1<<31-1) {
+		return SpawnLeashRoamStepPlan{}, false
+	}
+	next := NewPosition(evaluation.Home.MapIndex, int32(x), evaluation.Home.Y)
+	if !next.Valid() || !positionWithinRadius(evaluation.Home, next, radius) {
+		return SpawnLeashRoamStepPlan{}, false
+	}
+	return SpawnLeashRoamStepPlan{Evaluation: evaluation, Next: next}, true
+}
+
 // PlanStaticActorSpawnChaseStep computes one deterministic chase step toward an
 // engaged owner's current position for a live spawn-backed actor that still
 // classifies at_home or within_radius. Return-required actors, cross-map owners,

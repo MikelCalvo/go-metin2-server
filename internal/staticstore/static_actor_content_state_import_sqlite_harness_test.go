@@ -22,8 +22,8 @@ func TestSQLiteHarnessStaticActorContentStateImportInsertsTip0013Rows(t *testing
 	defer db.Close()
 
 	ctx := context.Background()
-	if _, err := dbmigrations.ApplyToVersion(ctx, db, nil, 20); err != nil {
-		t.Fatalf("ApplyToVersion(20): %v", err)
+	if _, err := dbmigrations.ApplyToVersion(ctx, db, nil, 32); err != nil {
+		t.Fatalf("ApplyToVersion(32): %v", err)
 	}
 
 	export := sampleTip0013StaticActorContentStateImportExport(t)
@@ -79,8 +79,8 @@ func TestSQLiteHarnessStaticActorContentStateImportRejectsDuplicatePrimaryKey(t 
 	defer db.Close()
 
 	ctx := context.Background()
-	if _, err := dbmigrations.ApplyToVersion(ctx, db, nil, 20); err != nil {
-		t.Fatalf("ApplyToVersion(20): %v", err)
+	if _, err := dbmigrations.ApplyToVersion(ctx, db, nil, 32); err != nil {
+		t.Fatalf("ApplyToVersion(32): %v", err)
 	}
 
 	export := sampleTip0013StaticActorContentStateImportExport(t)
@@ -107,8 +107,8 @@ func TestSQLiteHarnessStaticActorContentStateImportReplaceRewritesScopedTip0013R
 	defer db.Close()
 
 	ctx := context.Background()
-	if _, err := dbmigrations.ApplyToVersion(ctx, db, nil, 20); err != nil {
-		t.Fatalf("ApplyToVersion(20): %v", err)
+	if _, err := dbmigrations.ApplyToVersion(ctx, db, nil, 32); err != nil {
+		t.Fatalf("ApplyToVersion(32): %v", err)
 	}
 
 	firstExport := sampleTip0013StaticActorContentStateImportExport(t)
@@ -153,8 +153,8 @@ func TestSQLiteHarnessStaticActorContentStateImportReplaceLeavesUnlistedIdentiti
 	defer db.Close()
 
 	ctx := context.Background()
-	if _, err := dbmigrations.ApplyToVersion(ctx, db, nil, 20); err != nil {
-		t.Fatalf("ApplyToVersion(20): %v", err)
+	if _, err := dbmigrations.ApplyToVersion(ctx, db, nil, 32); err != nil {
+		t.Fatalf("ApplyToVersion(32): %v", err)
 	}
 
 	fullExport := sampleTip0013StaticActorContentStateImportExport(t)
@@ -206,8 +206,8 @@ func TestSQLiteHarnessStaticActorContentStateImportReplaceWipesListedIdentityWit
 	defer db.Close()
 
 	ctx := context.Background()
-	if _, err := dbmigrations.ApplyToVersion(ctx, db, nil, 20); err != nil {
-		t.Fatalf("ApplyToVersion(20): %v", err)
+	if _, err := dbmigrations.ApplyToVersion(ctx, db, nil, 32); err != nil {
+		t.Fatalf("ApplyToVersion(32): %v", err)
 	}
 
 	seedExport := sampleTip0013StaticActorContentStateImportExport(t)
@@ -250,6 +250,19 @@ func TestSQLiteHarnessStaticActorContentStateImportReplaceWipesListedIdentityWit
 	}
 	if practiceRows != 0 || dropRows != 0 || profileRows != 0 || deathDropRows != 0 || warehouseRows != 1 {
 		t.Fatalf("after wipe practice=%d drops=%d profiles=%d death=%d warehouse=%d", practiceRows, dropRows, profileRows, deathDropRows, warehouseRows)
+	}
+}
+
+func TestSQLiteHarnessStaticActorContentStateImportRejectsMissingRoamSchema(t *testing.T) {
+	db := openSQLiteStaticActorContentStateImportDB(t)
+	defer db.Close()
+	ctx := context.Background()
+	if _, err := dbmigrations.ApplyToVersion(ctx, db, nil, 31); err != nil {
+		t.Fatal(err)
+	}
+	_, err := ImportStaticActorContentState(ctx, db, sampleTip0013StaticActorContentStateImportExport(t))
+	if !errors.Is(err, ErrStaticActorContentStateImportSchemaRequired) || !strings.Contains(err.Error(), StaticActorCombatProfileRoamDelayMigrationName) {
+		t.Fatalf("missing roam migration: %v", err)
 	}
 }
 
@@ -405,8 +418,8 @@ func TestSQLiteHarnessStaticActorContentStateImportAcceptsEmptyExport(t *testing
 	defer db.Close()
 
 	ctx := context.Background()
-	if _, err := dbmigrations.ApplyToVersion(ctx, db, nil, 20); err != nil {
-		t.Fatalf("ApplyToVersion(20): %v", err)
+	if _, err := dbmigrations.ApplyToVersion(ctx, db, nil, 32); err != nil {
+		t.Fatalf("ApplyToVersion(32): %v", err)
 	}
 
 	result, err := ImportStaticActorContentState(ctx, db, emptyStaticActorContentStateExport())

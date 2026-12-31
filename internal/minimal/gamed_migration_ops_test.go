@@ -89,7 +89,7 @@ func TestRegisterGamedMigrationQuarantineExportOpsServesCatalogExportQuarantineA
 	catalogBody := catalogRec.Body.String()
 	for _, want := range []string{
 		`"format":"go-metin2-migration-catalog-summary-v1"`,
-		`"latest_version":31`,
+		`"latest_version":32`,
 		`"name":"character_item_instance_attributes"`,
 		`"up_path":"0027_character_item_instance_attributes.up.sql"`,
 		`"name":"character_safebox_item_instance_attributes"`,
@@ -100,12 +100,14 @@ func TestRegisterGamedMigrationQuarantineExportOpsServesCatalogExportQuarantineA
 		`"up_path":"0030_bootstrap_ground_item_ownership_timer.up.sql"`,
 		`"name":"cube_recipe_state"`,
 		`"up_path":"0031_cube_recipe_state.up.sql"`,
+		`"name":"static_actor_combat_profile_roam_delay"`,
+		`"up_path":"0032_static_actor_combat_profile_roam_delay.up.sql"`,
 	} {
 		if !strings.Contains(catalogBody, want) {
 			t.Fatalf("expected catalog body to contain %s, got %s", want, catalogBody)
 		}
 	}
-	for _, forbidden := range []string{"CREATE TABLE", "DROP TABLE", "UpSQL", "DownSQL", "postgres://"} {
+	for _, forbidden := range []string{"CREATE TABLE", "DROP TABLE", "ALTER TABLE", "UpSQL", "DownSQL", "postgres://"} {
 		if strings.Contains(catalogBody, forbidden) {
 			t.Fatalf("migration catalog must not expose SQL/DSN marker %q, got %s", forbidden, catalogBody)
 		}

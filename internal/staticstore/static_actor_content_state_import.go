@@ -74,7 +74,7 @@ type ImportStaticActorContentStateOptions struct {
 // (static_actor_combat_profile_max_step), and 20
 // (static_actor_combat_profile_reaction_delay) because combat-profile inserts bind
 // chase_delay_ms, return_delay_ms, homeward_delay_ms, max_step, and
-// reaction_delay_ms. Export / quarantine identity stays tip-0013.
+// reaction_delay_ms and 0032 roam_delay_ms. Export / quarantine identity stays tip-0013.
 //
 // The caller still owns driver selection and DSN loading. This primitive does
 // not mutate bootstrap file stores or live content indexes and does not rewrite
@@ -256,6 +256,7 @@ func requireStaticActorContentStateSchema(ctx context.Context, querier dbmigrati
 	hasHomewardDelay := false
 	hasMaxStep := false
 	hasReactionDelay := false
+	hasRoamDelay := false
 	latest := 0
 	for _, entry := range ledger {
 		if entry.Version > latest {
@@ -279,8 +280,11 @@ func requireStaticActorContentStateSchema(ctx context.Context, querier dbmigrati
 		if entry.Version == StaticActorCombatProfileReactionDelayMigrationVersion && entry.Name == StaticActorCombatProfileReactionDelayMigrationName {
 			hasReactionDelay = true
 		}
+		if entry.Version == StaticActorCombatProfileRoamDelayMigrationVersion && entry.Name == StaticActorCombatProfileRoamDelayMigrationName {
+			hasRoamDelay = true
+		}
 	}
-	if hasContentState && hasChaseDelay && hasReturnDelay && hasHomewardDelay && hasMaxStep && hasReactionDelay {
+	if hasContentState && hasChaseDelay && hasReturnDelay && hasHomewardDelay && hasMaxStep && hasReactionDelay && hasRoamDelay {
 		return nil
 	}
 	if !hasContentState {
@@ -298,7 +302,10 @@ func requireStaticActorContentStateSchema(ctx context.Context, querier dbmigrati
 	if !hasMaxStep {
 		return fmt.Errorf("%w: ledger tip %d missing version %d %q", ErrStaticActorContentStateImportSchemaRequired, latest, StaticActorCombatProfileMaxStepMigrationVersion, StaticActorCombatProfileMaxStepMigrationName)
 	}
-	return fmt.Errorf("%w: ledger tip %d missing version %d %q", ErrStaticActorContentStateImportSchemaRequired, latest, StaticActorCombatProfileReactionDelayMigrationVersion, StaticActorCombatProfileReactionDelayMigrationName)
+	if !hasReactionDelay {
+		return fmt.Errorf("%w: ledger tip %d missing version %d %q", ErrStaticActorContentStateImportSchemaRequired, latest, StaticActorCombatProfileReactionDelayMigrationVersion, StaticActorCombatProfileReactionDelayMigrationName)
+	}
+	return fmt.Errorf("%w: ledger tip %d missing version %d %q", ErrStaticActorContentStateImportSchemaRequired, latest, StaticActorCombatProfileRoamDelayMigrationVersion, StaticActorCombatProfileRoamDelayMigrationName)
 }
 
 func insertInteractionDefinition(ctx context.Context, tx *sql.Tx, row InteractionDefinitionRow) error {
@@ -440,8 +447,8 @@ func insertStaticActorCombatProfile(ctx context.Context, tx *sql.Tx, row StaticA
 	result, err := tx.ExecContext(ctx, `
 INSERT INTO static_actor_combat_profiles (
     profile, max_hp, damage_per_normal_attack, attack_value, defense_value, level, rank,
-    respawn_delay_ms, aggro_radius, leash_radius, chase_delay_ms, return_delay_ms, homeward_delay_ms, max_step, reaction_delay_ms, retaliation_point_delta, death_reward_experience, death_reward_gold
-) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+    respawn_delay_ms, aggro_radius, leash_radius, chase_delay_ms, return_delay_ms, homeward_delay_ms, roam_delay_ms, max_step, reaction_delay_ms, retaliation_point_delta, death_reward_experience, death_reward_gold
+) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
 		row.Profile,
 		int(row.MaxHP),
 		int(row.DamagePerNormalAttack),
@@ -455,6 +462,7 @@ INSERT INTO static_actor_combat_profiles (
 		row.ChaseDelayMs,
 		row.ReturnDelayMs,
 		row.HomewardDelayMs,
+		row.RoamDelayMs,
 		int64(row.MaxStep),
 		row.ReactionDelayMs,
 		int64(row.RetaliationPointDelta),
