@@ -17,7 +17,7 @@ import (
 // Schema preflight requires the ledger entries for version 13 /
 // static_actor_combat_profile_state plus additive 0016 chase_delay_ms, 0017
 // return_delay_ms, 0018 homeward_delay_ms, 0019 max_step, and 0020
-// reaction_delay_ms.
+// reaction_delay_ms, and 0032 roam_delay_ms.
 //
 // Save replaces the entire authored static-actor snapshot: it deletes every
 // tip-0013 static-actor and combat-profile parent and child row, then inserts
@@ -51,7 +51,7 @@ func NewSQLStore(executor dbmigrations.SQLMigrationExecutor) *SQLStore {
 // Load projects interaction definitions, static actors, reward drops, combat
 // profiles, and death-reward drops onto an authored Snapshot. An empty table
 // is an empty snapshot, not a missing FileStore. Schema preflight requires
-// tip-0013 plus additive 0016 through 0020. Rows that cannot reconstruct a
+// tip-0013 plus additive 0016 through 0020 and 0032. Rows that cannot reconstruct a
 // valid authored snapshot fail closed.
 func (s *SQLStore) Load() (Snapshot, error) {
 	if s == nil || staticActorContentStateImportExecutorIsNil(s.executor) {
@@ -375,7 +375,7 @@ ORDER BY entity_id ASC, position ASC`)
 
 	profileRows, err := tx.QueryContext(ctx, `
 SELECT profile, max_hp, damage_per_normal_attack, attack_value, defense_value, level, rank,
-       respawn_delay_ms, aggro_radius, leash_radius, chase_delay_ms, return_delay_ms, homeward_delay_ms,
+       respawn_delay_ms, aggro_radius, leash_radius, chase_delay_ms, return_delay_ms, homeward_delay_ms, roam_delay_ms,
        max_step, reaction_delay_ms, retaliation_point_delta, death_reward_experience, death_reward_gold
 FROM static_actor_combat_profiles
 ORDER BY profile ASC`)
@@ -652,14 +652,14 @@ func scanStaticActorContentStateRow(scanner staticActorSQLScanner) (StaticActorC
 
 func scanStaticActorCombatProfileRow(scanner staticActorSQLScanner) (StaticActorCombatProfileRow, error) {
 	var (
-		profile                                                                string
-		maxHP, damage, attack, defense, level, rank                            int64
-		respawn, aggro, leash, chase, returnDelay, homeward, maxStep, reaction int64
-		retaliation, deathExperience, deathGold                                int64
+		profile                                                                      string
+		maxHP, damage, attack, defense, level, rank                                  int64
+		respawn, aggro, leash, chase, returnDelay, homeward, roam, maxStep, reaction int64
+		retaliation, deathExperience, deathGold                                      int64
 	)
 	if err := scanner.Scan(
 		&profile, &maxHP, &damage, &attack, &defense, &level, &rank,
-		&respawn, &aggro, &leash, &chase, &returnDelay, &homeward,
+		&respawn, &aggro, &leash, &chase, &returnDelay, &homeward, &roam,
 		&maxStep, &reaction, &retaliation, &deathExperience, &deathGold,
 	); err != nil {
 		return StaticActorCombatProfileRow{}, fmt.Errorf("scan static actor combat profile: %w", err)
@@ -726,6 +726,7 @@ func scanStaticActorCombatProfileRow(scanner staticActorSQLScanner) (StaticActor
 		ChaseDelayMs:          chase,
 		ReturnDelayMs:         returnDelay,
 		HomewardDelayMs:       homeward,
+		RoamDelayMs:           roam,
 		MaxStep:               rowMaxStep,
 		ReactionDelayMs:       reaction,
 		RetaliationPointDelta: rowRetaliation,

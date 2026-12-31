@@ -651,6 +651,8 @@ type gameRuntime struct {
 	spawnChaseStepDueAt     map[uint64]time.Time
 	spawnHomewardMu         sync.Mutex
 	spawnHomewardStepDueAt  map[uint64]time.Time
+	spawnRoamMu             sync.Mutex
+	spawnRoamStepDueAt      map[uint64]time.Time
 	chaseSpeedMu            sync.Mutex
 	chaseSpeeds             []spawnGroupChaseChangeSpeedDelivery
 	homewardSpeedMu         sync.Mutex
@@ -1446,6 +1448,7 @@ func (r *gameRuntime) reloadPersistedStaticActorsLocked() error {
 		r.clearSpawnGroupReturnStep(actor.EntityID)
 		r.clearSpawnGroupChaseStep(actor.EntityID)
 		r.clearSpawnGroupHomewardStep(actor.EntityID)
+		r.clearSpawnGroupRoamStep(actor.EntityID)
 	}
 	if err := r.loadPersistedStaticActors(); err != nil {
 		return err
@@ -2187,6 +2190,7 @@ func (r *gameRuntime) flushReadyStaticActorRespawns() {
 			}
 			if r.sharedWorld.FlushReadyStaticActorRespawn(respawn.EntityID) {
 				r.syncSpawnGroupReturnStepScheduleForEntity(respawn.EntityID)
+				r.syncSpawnGroupRoamStepScheduleForEntity(respawn.EntityID)
 			}
 		}
 		return
@@ -2205,6 +2209,7 @@ func (r *gameRuntime) flushReadyStaticActorRespawns() {
 		if idx == -1 {
 			if r.sharedWorld.FlushReadyStaticActorRespawn(respawn.EntityID) {
 				r.syncSpawnGroupReturnStepScheduleForEntity(respawn.EntityID)
+				r.syncSpawnGroupRoamStepScheduleForEntity(respawn.EntityID)
 			}
 			continue
 		}
@@ -2225,6 +2230,8 @@ func (r *gameRuntime) flushReadyStaticActorRespawns() {
 		r.syncSpawnGroupReturnStepScheduleForEntity(respawn.EntityID)
 		r.clearSpawnGroupChaseStep(respawn.EntityID)
 		r.clearSpawnGroupHomewardStep(respawn.EntityID)
+		r.clearSpawnGroupRoamStep(respawn.EntityID)
+		r.syncSpawnGroupRoamStepScheduleForEntity(respawn.EntityID)
 		// Persist again after the live rebuild so still-dead HP / absolute deadline
 		// fields are cleared from the static-actor snapshot before the next restart.
 		_ = r.persistStaticActorSnapshot(r.sharedWorld.StaticActors())
@@ -2529,6 +2536,7 @@ func (r *gameRuntime) syncSpawnGroupChaseStepScheduleForEntity(entityID uint64) 
 	if !engaged || engagedBy == 0 {
 		r.clearSpawnGroupChaseStep(entityID)
 		r.syncSpawnGroupHomewardStepScheduleForEntity(entityID)
+		r.syncSpawnGroupRoamStepScheduleForEntity(entityID)
 		return
 	}
 	owner, ok := r.sharedWorld.playerCharacter(engagedBy)
@@ -2544,6 +2552,7 @@ func (r *gameRuntime) syncSpawnGroupChaseStepScheduleForEntity(entityID uint64) 
 		return
 	}
 	r.clearSpawnGroupHomewardStep(entityID)
+	r.clearSpawnGroupRoamStep(entityID)
 	r.scheduleSpawnGroupChaseStep(entityID)
 }
 
@@ -2827,6 +2836,140 @@ func (r *gameRuntime) syncSpawnGroupHomewardStepScheduleForEntity(entityID uint6
 	r.scheduleSpawnGroupHomewardStep(entityID)
 }
 
+func (r *gameRuntime) clearSpawnGroupRoamStep(entityID uint64) {
+	r.spawnRoamMu.Lock()
+	delete(r.spawnRoamStepDueAt, entityID)
+	r.spawnRoamMu.Unlock()
+}
+
+func (r *gameRuntime) spawnGroupRoamStepSnapshot() map[uint64]time.Time {
+	r.spawnRoamMu.Lock()
+	defer r.spawnRoamMu.Unlock()
+	result := make(map[uint64]time.Time, len(r.spawnRoamStepDueAt))
+	for id, due := range r.spawnRoamStepDueAt {
+		result[id] = due
+	}
+	return result
+}
+
+func (r *gameRuntime) restoreSpawnGroupRoamStepSnapshot(snapshot map[uint64]time.Time) {
+	r.spawnRoamMu.Lock()
+	r.spawnRoamStepDueAt = make(map[uint64]time.Time, len(snapshot))
+	for id, due := range snapshot {
+		r.spawnRoamStepDueAt[id] = due
+	}
+	r.spawnRoamMu.Unlock()
+}
+
+func (r *gameRuntime) syncSpawnGroupRoamStepScheduleForEntity(entityID uint64) {
+	if r == nil || r.sharedWorld == nil || entityID == 0 {
+		return
+	}
+	actor, ok := r.SpawnGroup(entityID)
+	if !ok || actor.Dead || actor.SpawnGroupRef == "" || actor.SpawnLeash == nil || actor.SpawnLeash.Status != worldruntime.SpawnLeashStatusAtHome {
+		r.clearSpawnGroupRoamStep(entityID)
+		return
+	}
+	delay := worldruntime.EffectiveStaticActorSpawnRoamDelay(actor.CombatProfile)
+	r.sharedWorld.mu.Lock()
+	engaged := r.sharedWorld.staticActorCombatEngagedBy[entityID] != 0
+	r.sharedWorld.mu.Unlock()
+	if delay == 0 || engaged {
+		r.clearSpawnGroupRoamStep(entityID)
+		return
+	}
+	r.spawnRoamMu.Lock()
+	if r.spawnRoamStepDueAt == nil {
+		r.spawnRoamStepDueAt = make(map[uint64]time.Time)
+	}
+	if _, exists := r.spawnRoamStepDueAt[entityID]; !exists {
+		now := time.Now()
+		if r.now != nil {
+			now = r.now()
+		}
+		r.spawnRoamStepDueAt[entityID] = now.Add(delay)
+	}
+	r.spawnRoamMu.Unlock()
+}
+
+func (r *gameRuntime) flushDueSpawnGroupRoamSteps() {
+	if r == nil || r.sharedWorld == nil {
+		return
+	}
+	now := time.Now()
+	if r.now != nil {
+		now = r.now()
+	}
+	r.spawnRoamMu.Lock()
+	var ids []uint64
+	for id, due := range r.spawnRoamStepDueAt {
+		if !due.IsZero() && !now.Before(due) {
+			ids = append(ids, id)
+			// Consume the exact observed deadline before releasing the lock. A
+			// concurrent resynchronization may then install a newer deadline,
+			// which this flush must not erase.
+			delete(r.spawnRoamStepDueAt, id)
+		}
+	}
+	r.spawnRoamMu.Unlock()
+	sort.Slice(ids, func(i, j int) bool { return ids[i] < ids[j] })
+	for _, id := range ids {
+		if !r.stepSpawnGroupRoam(id) {
+			// In particular, transient persistence failure must retry, but only
+			// after a full roam delay and only while still eligible.
+			r.syncSpawnGroupRoamStepScheduleForEntity(id)
+		}
+		r.syncSpawnGroupHomewardStepScheduleForEntity(id)
+	}
+}
+
+func (r *gameRuntime) stepSpawnGroupRoam(entityID uint64) bool {
+	r.staticActorMu.Lock()
+	defer r.staticActorMu.Unlock()
+	current := r.sharedWorld.StaticActors()
+	idx := staticActorSnapshotIndex(current, entityID)
+	if idx < 0 || current[idx].Dead || current[idx].SpawnGroupRef == "" || current[idx].SpawnLeash == nil || current[idx].SpawnLeash.Status != worldruntime.SpawnLeashStatusAtHome || worldruntime.EffectiveStaticActorSpawnRoamDelay(current[idx].CombatProfile) == 0 {
+		return false
+	}
+	r.sharedWorld.mu.Lock()
+	actor, ok := r.sharedWorld.entities.StaticActor(entityID)
+	engaged := r.sharedWorld.staticActorCombatEngagedBy[entityID] != 0
+	r.sharedWorld.mu.Unlock()
+	if !ok || engaged {
+		return false
+	}
+	r.spawnHomewardMu.Lock()
+	_, homeward := r.spawnHomewardStepDueAt[entityID]
+	r.spawnHomewardMu.Unlock()
+	r.spawnReturnMu.Lock()
+	_, returning := r.spawnReturnStepDueAt[entityID]
+	r.spawnReturnMu.Unlock()
+	r.spawnChaseMu.Lock()
+	_, chasing := r.spawnChaseStepDueAt[entityID]
+	r.spawnChaseMu.Unlock()
+	if homeward || returning || chasing {
+		return false
+	}
+	plan, ok := worldruntime.PlanStaticActorSpawnLeashRoamStep(actor, worldruntime.EffectiveStaticActorSpawnLeashRadiusForActor(actor), r.effectiveSpawnGroupMaxStep(entityID))
+	if !ok {
+		return false
+	}
+	target := cloneStaticActorSnapshots(current)
+	target[idx].MapIndex = plan.Next.MapIndex
+	target[idx].X = plan.Next.X
+	target[idx].Y = plan.Next.Y
+	if !r.persistStaticActorSnapshot(target) {
+		return false
+	}
+	_, ok, _, markers := r.applySpawnGroupChaseStepPlanLocked(entityID, worldruntime.SpawnChaseStepPlan{Evaluation: plan.Evaluation, Next: plan.Next})
+	if !ok {
+		_ = r.persistStaticActorSnapshot(current)
+		return false
+	}
+	r.queueSpawnGroupChaseTargetMarker(markers)
+	return true
+}
+
 func (r *gameRuntime) dueSpawnGroupHomewardStepIDs() []uint64 {
 	if r == nil {
 		return nil
@@ -3033,6 +3176,7 @@ func (r *gameRuntime) flushDueSpawnGroupHomewardSteps() {
 		}
 		if step.Step.Complete || !r.spawnGroupHomewardStepStillEligible(entityID) {
 			r.clearSpawnGroupHomewardStep(entityID)
+			r.syncSpawnGroupRoamStepScheduleForEntity(entityID)
 			continue
 		}
 	}
@@ -4425,6 +4569,7 @@ func (r *gameRuntime) registerStaticActorWithInteractionCombatProfileSpawnGroupR
 		return StaticActorSnapshot{}, false
 	}
 	r.syncSpawnGroupReturnStepSchedule(registered)
+	r.syncSpawnGroupRoamStepScheduleForEntity(registered.EntityID)
 	return registered, true
 }
 
@@ -4500,6 +4645,8 @@ func (r *gameRuntime) updateStaticActorWithInteractionCombatProfileAndSpawnGroup
 	// instead of only clearing the deadline. at_home / return_required / dead /
 	// engaged / non-spawn outcomes still clear through the shared eligibility sync.
 	r.syncSpawnGroupHomewardStepScheduleForEntity(entityID)
+	r.clearSpawnGroupRoamStep(entityID)
+	r.syncSpawnGroupRoamStepScheduleForEntity(entityID)
 	if credit, ok := r.sharedWorld.StaticActorKillQuestCredit(entityID); ok {
 		updated.RewardQuestRef = credit.QuestRef
 		updated.RewardQuestFlag = credit.QuestFlag
@@ -4612,6 +4759,8 @@ func (r *gameRuntime) ReturnSpawnGroupHome(entityID uint64) (SpawnGroupLeashSnap
 	r.syncSpawnGroupReturnStepSchedule(returned.Actor)
 	r.clearSpawnGroupChaseStep(entityID)
 	r.clearSpawnGroupHomewardStep(entityID)
+	r.clearSpawnGroupRoamStep(entityID)
+	r.syncSpawnGroupRoamStepScheduleForEntity(entityID)
 	return returned, true
 }
 
@@ -4669,6 +4818,7 @@ func (r *gameRuntime) stepSpawnGroupReturnHome(entityID uint64, maxStep int32, r
 	r.clearSpawnGroupHomewardStep(entityID)
 	if stepped.Step.Complete || stepped.Actor.SpawnLeash == nil || !stepped.Actor.SpawnLeash.ReturnRequired {
 		r.clearSpawnGroupReturnStep(entityID)
+		r.syncSpawnGroupRoamStepScheduleForEntity(entityID)
 	} else if reschedule {
 		r.scheduleSpawnGroupReturnStep(entityID)
 	}
@@ -4707,6 +4857,7 @@ func (r *gameRuntime) RemoveStaticActor(entityID uint64) (StaticActorSnapshot, b
 	r.clearSpawnGroupReturnStep(entityID)
 	r.clearSpawnGroupChaseStep(entityID)
 	r.clearSpawnGroupHomewardStep(entityID)
+	r.clearSpawnGroupRoamStep(entityID)
 	return removed, true
 }
 
@@ -6333,6 +6484,7 @@ func newGameRuntimeWithOptionalGroundSQL(cfg config.Service, store loginticket.S
 						runtime.flushReadyStaticActorRespawns()
 						runtime.flushDueSpawnGroupReturnSteps()
 						runtime.flushDueSpawnGroupHomewardSteps()
+						runtime.flushDueSpawnGroupRoamSteps()
 						runtime.flushPendingSpawnGroupHomewardChangeSpeed()
 						runtime.flushDueSpawnGroupChaseSteps()
 						runtime.flushPendingSpawnGroupChaseChangeSpeed()
@@ -7633,6 +7785,7 @@ func newGameRuntimeWithOptionalGroundSQL(cfg config.Service, store loginticket.S
 					runtime.flushReadyStaticActorRespawns()
 					runtime.flushDueSpawnGroupReturnSteps()
 					runtime.flushDueSpawnGroupHomewardSteps()
+					runtime.flushDueSpawnGroupRoamSteps()
 					runtime.flushPendingSpawnGroupHomewardChangeSpeed()
 					runtime.flushDueSpawnGroupChaseSteps()
 					runtime.flushPendingSpawnGroupChaseChangeSpeed()
@@ -8763,6 +8916,7 @@ func newGameRuntimeWithOptionalGroundSQL(cfg config.Service, store loginticket.S
 							runtime.flushReadyStaticActorRespawns()
 							runtime.flushDueSpawnGroupReturnSteps()
 							runtime.flushDueSpawnGroupHomewardSteps()
+							runtime.flushDueSpawnGroupRoamSteps()
 							runtime.flushPendingSpawnGroupHomewardChangeSpeed()
 							runtime.flushDueSpawnGroupChaseSteps()
 							runtime.flushPendingSpawnGroupChaseChangeSpeed()
@@ -8827,6 +8981,7 @@ func newGameRuntimeWithOptionalGroundSQL(cfg config.Service, store loginticket.S
 							runtime.flushReadyStaticActorRespawns()
 							runtime.flushDueSpawnGroupReturnSteps()
 							runtime.flushDueSpawnGroupHomewardSteps()
+							runtime.flushDueSpawnGroupRoamSteps()
 							runtime.flushPendingSpawnGroupHomewardChangeSpeed()
 							runtime.flushDueSpawnGroupChaseSteps()
 							runtime.flushPendingSpawnGroupChaseChangeSpeed()
@@ -11411,6 +11566,7 @@ func newGameRuntimeWithOptionalGroundSQL(cfg config.Service, store loginticket.S
 			runtime.flushReadyStaticActorRespawns()
 			runtime.flushDueSpawnGroupReturnSteps()
 			runtime.flushDueSpawnGroupHomewardSteps()
+			runtime.flushDueSpawnGroupRoamSteps()
 			runtime.flushPendingSpawnGroupHomewardChangeSpeed()
 			runtime.flushDueSpawnGroupChaseSteps()
 			runtime.flushProximitySpawnGroupAggroAcquisition()
@@ -15921,6 +16077,7 @@ func (r *gameRuntime) loadPersistedStaticActors() error {
 		// return_required corpse. Homeward already re-reads by entity.
 		r.syncSpawnGroupReturnStepScheduleForEntity(registered.EntityID)
 		r.syncSpawnGroupHomewardStepScheduleForEntity(registered.EntityID)
+		r.syncSpawnGroupRoamStepScheduleForEntity(registered.EntityID)
 	}
 	loaded = true
 	return nil
@@ -16413,6 +16570,7 @@ func (r *gameRuntime) ImportContentBundle(bundle contentbundle.Bundle) (contentb
 	previousSpawnReturnStepDueAt := r.spawnGroupReturnStepDueAtSnapshot()
 	previousSpawnChaseStepDueAt := r.spawnGroupChaseStepDueAtSnapshot()
 	previousSpawnHomewardStepDueAt := r.spawnGroupHomewardStepDueAtSnapshot()
+	previousSpawnRoamStepDueAt := r.spawnGroupRoamStepSnapshot()
 	var previousCombatState staticActorCombatStateSnapshot
 	if r.sharedWorld != nil {
 		r.sharedWorld.mu.Lock()
@@ -16483,6 +16641,7 @@ func (r *gameRuntime) ImportContentBundle(bundle contentbundle.Bundle) (contentb
 		r.restoreSpawnGroupReturnStepDueAtSnapshot(previousSpawnReturnStepDueAt)
 		r.restoreSpawnGroupChaseStepDueAtSnapshot(previousSpawnChaseStepDueAt)
 		r.restoreSpawnGroupHomewardStepDueAtSnapshot(previousSpawnHomewardStepDueAt)
+		r.restoreSpawnGroupRoamStepSnapshot(previousSpawnRoamStepDueAt)
 		if r.sharedWorld != nil {
 			r.sharedWorld.discardStaticActorImportFanout()
 		}
@@ -16495,6 +16654,13 @@ func (r *gameRuntime) ImportContentBundle(bundle contentbundle.Bundle) (contentb
 	r.pruneSpawnGroupReturnStepSchedules()
 	r.pruneSpawnGroupChaseStepSchedules()
 	r.pruneSpawnGroupHomewardStepSchedules()
+	for _, actor := range previousActors {
+		r.clearSpawnGroupRoamStep(actor.EntityID)
+	}
+	for _, actor := range r.StaticActors() {
+		r.clearSpawnGroupRoamStep(actor.EntityID)
+		r.syncSpawnGroupRoamStepScheduleForEntity(actor.EntityID)
+	}
 	r.replaceWeightedDropEntries(contentbundle.WeightedDropEntriesBySpawnGroupRef(bundle))
 	r.sharedWorld.replaceTargetSwitchRefs(contentbundle.TargetSwitchSpawnRefs(bundle))
 	r.replaceSyncRespawnPrefixes(contentbundle.SyncRespawnPackPrefixes(bundle))
@@ -16525,6 +16691,7 @@ func contentBundleCombatProfileSnapshotMatchesDefaults(snapshot worldruntime.Sta
 		normalized.ChaseDelay == defaults.ChaseDelay &&
 		normalized.ReturnDelay == defaults.ReturnDelay &&
 		normalized.HomewardDelay == defaults.HomewardDelay &&
+		normalized.RoamDelay == defaults.RoamDelay &&
 		normalized.MaxStep == defaults.MaxStep &&
 		normalized.ReactionDelay == defaults.ReactionDelay &&
 		normalized.RetaliationPointDelta == defaults.RetaliationPointDelta &&
@@ -16545,6 +16712,10 @@ func contentBundleCombatProfileSnapshotDefaults(snapshot worldruntime.StaticActo
 		return worldruntime.StaticActorCombatProfileDefaults{}, false
 	}
 	homewardDelay, ok := worldruntime.StaticActorCombatProfileHomewardDelay(snapshot.HomewardDelayMs)
+	if !ok {
+		return worldruntime.StaticActorCombatProfileDefaults{}, false
+	}
+	roamDelay, ok := worldruntime.StaticActorCombatProfileRoamDelay(snapshot.RoamDelayMs)
 	if !ok {
 		return worldruntime.StaticActorCombatProfileDefaults{}, false
 	}
@@ -16574,6 +16745,7 @@ func contentBundleCombatProfileSnapshotDefaults(snapshot worldruntime.StaticActo
 		ChaseDelay:            chaseDelay,
 		ReturnDelay:           returnDelay,
 		HomewardDelay:         homewardDelay,
+		RoamDelay:             roamDelay,
 		MaxStep:               snapshot.MaxStep,
 		ReactionDelay:         reactionDelay,
 		RetaliationPointDelta: snapshot.RetaliationPointDelta,
@@ -16691,6 +16863,11 @@ func registerContentBundleCombatProfiles(profiles []worldruntime.StaticActorComb
 			rollback()
 			return nil, contentbundle.ErrInvalidBundle
 		}
+		roamDelay, ok := worldruntime.StaticActorCombatProfileRoamDelay(snapshot.RoamDelayMs)
+		if !ok {
+			rollback()
+			return nil, contentbundle.ErrInvalidBundle
+		}
 		if !worldruntime.ValidStaticActorCombatProfileMaxStep(snapshot.MaxStep) {
 			rollback()
 			return nil, contentbundle.ErrInvalidBundle
@@ -16705,6 +16882,7 @@ func registerContentBundleCombatProfiles(profiles []worldruntime.StaticActorComb
 		defaults.ChaseDelay = chaseDelay
 		defaults.ReturnDelay = returnDelay
 		defaults.HomewardDelay = homewardDelay
+		defaults.RoamDelay = roamDelay
 		defaults.ReactionDelay = reactionDelay
 		if !worldruntime.RegisterStaticActorCombatProfile(profile, defaults) {
 			rollback()

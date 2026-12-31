@@ -1,5 +1,18 @@
 # Spawn Leash Bootstrap
 
+## Frozen contract: opt-in idle roam
+
+An optional combat profile `roam_delay_ms` of zero or omission keeps an idle
+actor at home. Values from 250 to 60000 ms opt a live, unengaged, spawn-backed
+actor at its authored home into one deterministic same-map +x step of effective
+`max_step`, provided the destination remains within its effective leash. Retained
+viewers receive the existing MOVE, without chase CHANGE_SPEED. Due respawn,
+return and homeward precede roam; chase ownership suppresses it. After the step,
+homeward owns the return; roaming does not chain while displaced. Pack assist,
+obstacle pathfinding and authored patrol routes remain deferred (WORLD-PATROL).
+A failed persistence attempt emits no movement and retries after the configured
+roam delay if still eligible, without overwriting a newer scheduling decision.
+
 This document freezes the first tiny runtime seams for future mob chase/leash/return work in `go-metin2-server`.
 
 It sits on top of:

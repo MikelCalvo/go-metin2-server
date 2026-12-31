@@ -8,6 +8,15 @@ import (
 	"github.com/MikelCalvo/go-metin2-server/internal/worldruntime"
 )
 
+func TestRoamProfileExportRoundTrip(t *testing.T) {
+	profile := worldruntime.StaticActorCombatProfileSnapshot{Profile: "practice_roam", MaxHP: 24, AttackValue: 8, DefenseValue: 2, RespawnDelayMs: 1500, RoamDelayMs: 2000}
+	row := staticActorCombatProfileRowForExport(profile)
+	got, err := combatProfileFromContentStateRow(row)
+	if err != nil || got.RoamDelayMs != 2000 {
+		t.Fatalf("roam round trip got=%+v err=%v", got, err)
+	}
+}
+
 func TestSQLStoreLoadRejectsNilExecutor(t *testing.T) {
 	_, err := (*SQLStore)(nil).Load()
 	if !errors.Is(err, ErrStaticActorContentStateImportExecutorRequired) {

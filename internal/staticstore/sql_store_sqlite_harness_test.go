@@ -18,8 +18,8 @@ func TestSQLiteHarnessSQLStoreRoundTripPersistsActorsInteractionsAndProfiles(t *
 	defer db.Close()
 
 	ctx := context.Background()
-	if _, err := dbmigrations.ApplyToVersion(ctx, db, nil, StaticActorCombatProfileReactionDelayMigrationVersion); err != nil {
-		t.Fatalf("ApplyToVersion(%d): %v", StaticActorCombatProfileReactionDelayMigrationVersion, err)
+	if _, err := dbmigrations.ApplyToVersion(ctx, db, nil, StaticActorCombatProfileRoamDelayMigrationVersion); err != nil {
+		t.Fatalf("ApplyToVersion(%d): %v", StaticActorCombatProfileRoamDelayMigrationVersion, err)
 	}
 
 	want := authoredSQLStaticActorSnapshot(t)
@@ -53,8 +53,8 @@ func TestSQLiteHarnessSQLStoreRoundTripPersistsActorsInteractionsAndProfiles(t *
 	if exported.StaticActors[0].Name != "FormulaWolf" || exported.StaticActors[1].EntityID != 7 || exported.StaticActors[1].Name != "PracticeMob" {
 		t.Fatalf("export actor order = %+v / %+v, want FormulaWolf then PracticeMob", exported.StaticActors[0], exported.StaticActors[1])
 	}
-	if exported.CombatProfiles[0].Profile != "practice_static_store_sql_wolf" || exported.CombatProfiles[0].ChaseDelayMs != 1500 {
-		t.Fatalf("portable profile lost chase delay: %+v", exported.CombatProfiles[0])
+	if exported.CombatProfiles[0].Profile != "practice_static_store_sql_wolf" || exported.CombatProfiles[0].ChaseDelayMs != 1500 || exported.CombatProfiles[0].RoamDelayMs != 2000 {
+		t.Fatalf("portable profile lost authored delays: %+v", exported.CombatProfiles[0])
 	}
 	if worldruntime.ValidStaticActorCombatProfile("practice_static_store_sql_wolf") {
 		t.Fatal("SQLStore.Save auto-registered the portable combat profile")
@@ -66,8 +66,8 @@ func TestSQLiteHarnessSQLStoreEmptyTableAndWholeSnapshotReplace(t *testing.T) {
 	defer db.Close()
 
 	ctx := context.Background()
-	if _, err := dbmigrations.ApplyToVersion(ctx, db, nil, StaticActorCombatProfileReactionDelayMigrationVersion); err != nil {
-		t.Fatalf("ApplyToVersion(%d): %v", StaticActorCombatProfileReactionDelayMigrationVersion, err)
+	if _, err := dbmigrations.ApplyToVersion(ctx, db, nil, StaticActorCombatProfileRoamDelayMigrationVersion); err != nil {
+		t.Fatalf("ApplyToVersion(%d): %v", StaticActorCombatProfileRoamDelayMigrationVersion, err)
 	}
 
 	store := NewSQLStore(db)
@@ -151,8 +151,8 @@ func TestSQLiteHarnessSQLStoreSaveRollsBackWhenChildInsertFails(t *testing.T) {
 	defer db.Close()
 
 	ctx := context.Background()
-	if _, err := dbmigrations.ApplyToVersion(ctx, db, nil, StaticActorCombatProfileReactionDelayMigrationVersion); err != nil {
-		t.Fatalf("ApplyToVersion(%d): %v", StaticActorCombatProfileReactionDelayMigrationVersion, err)
+	if _, err := dbmigrations.ApplyToVersion(ctx, db, nil, StaticActorCombatProfileRoamDelayMigrationVersion); err != nil {
+		t.Fatalf("ApplyToVersion(%d): %v", StaticActorCombatProfileRoamDelayMigrationVersion, err)
 	}
 	store := NewSQLStore(db)
 	if err := store.Save(Snapshot{StaticActors: []StaticActor{{
@@ -193,8 +193,8 @@ func TestSQLiteHarnessSelectRematerializeStoreUsesSQLWithoutTouchingFileStore(t 
 	defer db.Close()
 
 	ctx := context.Background()
-	if _, err := dbmigrations.ApplyToVersion(ctx, db, nil, StaticActorCombatProfileReactionDelayMigrationVersion); err != nil {
-		t.Fatalf("ApplyToVersion(%d): %v", StaticActorCombatProfileReactionDelayMigrationVersion, err)
+	if _, err := dbmigrations.ApplyToVersion(ctx, db, nil, StaticActorCombatProfileRoamDelayMigrationVersion); err != nil {
+		t.Fatalf("ApplyToVersion(%d): %v", StaticActorCombatProfileRoamDelayMigrationVersion, err)
 	}
 
 	fileStore := NewMemoryStore()
@@ -235,8 +235,8 @@ func TestSQLiteHarnessSQLStoreDoesNotRegisterCombatProfiles(t *testing.T) {
 	defer db.Close()
 
 	ctx := context.Background()
-	if _, err := dbmigrations.ApplyToVersion(ctx, db, nil, StaticActorCombatProfileReactionDelayMigrationVersion); err != nil {
-		t.Fatalf("ApplyToVersion(%d): %v", StaticActorCombatProfileReactionDelayMigrationVersion, err)
+	if _, err := dbmigrations.ApplyToVersion(ctx, db, nil, StaticActorCombatProfileRoamDelayMigrationVersion); err != nil {
+		t.Fatalf("ApplyToVersion(%d): %v", StaticActorCombatProfileRoamDelayMigrationVersion, err)
 	}
 	const profile = "practice_static_store_sql_unregistered"
 	worldruntime.UnregisterStaticActorCombatProfileForTest(profile)
@@ -266,8 +266,8 @@ func TestSQLiteHarnessSQLStoreSaveLeavesImportedInteractionDefinitionsUntouched(
 	defer db.Close()
 
 	ctx := context.Background()
-	if _, err := dbmigrations.ApplyToVersion(ctx, db, nil, StaticActorCombatProfileReactionDelayMigrationVersion); err != nil {
-		t.Fatalf("ApplyToVersion(%d): %v", StaticActorCombatProfileReactionDelayMigrationVersion, err)
+	if _, err := dbmigrations.ApplyToVersion(ctx, db, nil, StaticActorCombatProfileRoamDelayMigrationVersion); err != nil {
+		t.Fatalf("ApplyToVersion(%d): %v", StaticActorCombatProfileRoamDelayMigrationVersion, err)
 	}
 	imported := sampleTip0013StaticActorContentStateImportExport(t)
 	if _, err := ImportStaticActorContentState(ctx, db, imported); err != nil {
@@ -327,6 +327,7 @@ func authoredSQLStaticActorSnapshot(t *testing.T) Snapshot {
 			DefenseValue:   4,
 			RespawnDelayMs: 1500,
 			ChaseDelayMs:   1500,
+			RoamDelayMs:    2000,
 			DeathReward: worldruntime.StaticActorDeathReward{
 				Experience: 15,
 				Gold:       7,

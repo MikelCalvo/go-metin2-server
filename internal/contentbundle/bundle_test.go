@@ -8704,6 +8704,28 @@ func TestCanonicalizeRejectsCombatProfileReturnDelayAboveBootstrapCap(t *testing
 	}
 }
 
+func TestCanonicalizeAuthoredRoamDelay(t *testing.T) {
+	for _, tc := range []struct {
+		delay int64
+		valid bool
+	}{{-1, false}, {0, true}, {1, false}, {249, false}, {250, true}, {2000, true}, {60000, true}, {60001, false}} {
+		bundle := Bundle{
+			SpawnGroups:    []SpawnGroup{{Ref: "practice.roam", Name: "Roam", MapIndex: 42, X: 1775, Y: 2875, RaceNum: 101, CombatProfile: "practice_roam"}},
+			CombatProfiles: []worldruntime.StaticActorCombatProfileSnapshot{{Profile: "practice_roam", MaxHP: 24, AttackValue: 8, DefenseValue: 2, RespawnDelayMs: 1500, RoamDelayMs: tc.delay}},
+		}
+		got, err := Canonicalize(bundle)
+		if !tc.valid {
+			if !errors.Is(err, ErrInvalidBundle) {
+				t.Errorf("delay %d: expected invalid, got %v", tc.delay, err)
+			}
+			continue
+		}
+		if err != nil || len(got.CombatProfiles) != 1 || got.CombatProfiles[0].RoamDelayMs != tc.delay {
+			t.Errorf("delay %d: got %+v err=%v", tc.delay, got.CombatProfiles, err)
+		}
+	}
+}
+
 func TestCanonicalizeRoundTripsAuthoredCombatProfileHomewardDelay(t *testing.T) {
 	const profile = "practice_authored_homeward_delay_wolf"
 
