@@ -1,5 +1,18 @@
 # PvE vertical authored cube-recipe FileStore — 2026-09-08
 
+## Offline import-result status contract
+
+`import-export-status --kind cube-recipe-state` inspects only the retained
+insert-only 0031 metadata result, never SQL or a live store. Missing files retain
+the existing absent status. Existing files must be bounded regular files opened
+without following a final-component symlink, valid UTF-8 and strict JSON; status
+includes the raw file SHA-256. Reject scoped replacement, wrong migration identity,
+negative or incompatible aggregate counts, and zero, duplicate or unsorted NPC
+identifiers. NPC scope may include declared identifiers without inserted NPC rows.
+Options require a recipe, at least one base material, and at least two option rows;
+metadata alone cannot prove per-recipe correspondence. Do not expose input payloads,
+SQL or DSNs in errors. Tree completeness and drill support are separate work.
+
 ## Objective
 
 Close the remaining honesty gap after

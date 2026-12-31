@@ -123,4 +123,16 @@ func TestCubeImportEmptyMetadata(t *testing.T) {
 			t.Fatalf("output includes %q: %s", forbidden, out.String())
 		}
 	}
+	path := filepath.Join(t.TempDir(), "result.json")
+	if err := os.WriteFile(path, out.Bytes(), 0600); err != nil {
+		t.Fatal(err)
+	}
+	before := len(driver.eventsSnapshot())
+	var status, statusErr bytes.Buffer
+	if code := Run([]string{"import-export-status", "--kind", "cube-recipe-state", "--import-result", path}, nil, &status, &statusErr); code != exitOK || !strings.Contains(status.String(), `"present": true`) || statusErr.Len() != 0 {
+		t.Fatalf("status code=%d out=%q err=%q", code, status.String(), statusErr.String())
+	}
+	if len(driver.eventsSnapshot()) != before {
+		t.Fatal("offline status accessed database")
+	}
 }
