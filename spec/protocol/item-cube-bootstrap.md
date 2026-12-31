@@ -160,8 +160,14 @@ While the cube presentation is open:
 | client → server | `/cube del <cubeIndex>` / `/cube delete <cubeIndex>` | clear that craft-slot binding when present |
 | server → client | `cube info <gold> 0 0` | self-only gold hint after successful add/del; no inventory/gold mutation |
 
-Gold resolution aggregates currently bound live `(vnum,count)` cells and
-covers one authored simple recipe **or** the first covering OR-material
+Gold resolution aggregates currently bound live `(vnum,count)` cells that can
+be spent by `DropInventoryItem`; locked or otherwise rejected cells do not count.
+Consumption uses the same eligibility and skips rejected cells in cube-slot order.
+If only rejected cells make up the shortfall, the hint is zero and make reports
+insufficient materials without changing gold, inventory or quickslots. Binding a
+rejected cell remains allowed. No new protocol is introduced.
+
+The usable cells cover one authored simple recipe **or** the first covering OR-material
 AND-group for `activeCubeNPCVnum` (oracle-shaped `bound >= need` per required
 vnum, order-insensitive). Recipe gold is authored once for the whole row,
 not per alternative. Otherwise `gold = 0`. Close / lifecycle / floor / transfer

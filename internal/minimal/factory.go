@@ -5591,13 +5591,7 @@ func newGameRuntimeWithOptionalGroundSQL(cfg config.Service, store loginticket.S
 			if selected == nil {
 				return nil
 			}
-			liveBySlot := make(map[inventory.SlotIndex]inventory.ItemInstance)
-			for _, item := range selected.LiveInventory() {
-				if item.Equipped || item.ID == 0 || item.Vnum == 0 || item.Count == 0 {
-					continue
-				}
-				liveBySlot[item.Slot] = item
-			}
+			liveBySlot := cubeSpendableInventory(selected)
 			bound := make([]cubestore.BoundMaterial, 0, cubestore.CubeMaxNum)
 			for _, invenIndex := range activeCubeSlots {
 				if invenIndex == cubeSlotUnbound {
@@ -13130,6 +13124,25 @@ func slashCubeMakeCommand(message string) bool {
 	return true
 }
 
+// cubeSpendableInventory probes the actual debit guard on an isolated snapshot,
+// keeping price matching and consumption planning aligned with DropInventoryItem.
+func cubeSpendableInventory(selected *player.Runtime) map[inventory.SlotIndex]inventory.ItemInstance {
+	liveBySlot := make(map[inventory.SlotIndex]inventory.ItemInstance)
+	if selected == nil {
+		return liveBySlot
+	}
+	for _, item := range selected.LiveInventory() {
+		if item.Equipped || item.ID == 0 || item.Vnum == 0 || item.Count == 0 {
+			continue
+		}
+		probe := *selected
+		if result, ok := probe.DropInventoryItem(item.Slot, item.Count); ok && result.Changed {
+			liveBySlot[item.Slot] = item
+		}
+	}
+	return liveBySlot
+}
+
 // consumeBoundCubeMaterials subtracts recipe material counts from currently bound
 // craft-slot inventory cells in cube-slot order. Emptied cells are removed from
 // live inventory and reported so the caller can clear those bindings.
@@ -13147,13 +13160,7 @@ func consumeBoundCubeMaterials(selected *player.Runtime, cubeSlots []uint16, mat
 	if len(needCounts) == 0 {
 		return player.CarriedItemConsumeResult{}, nil, false
 	}
-	liveBySlot := make(map[inventory.SlotIndex]inventory.ItemInstance)
-	for _, item := range selected.LiveInventory() {
-		if item.Equipped || item.ID == 0 || item.Vnum == 0 || item.Count == 0 {
-			continue
-		}
-		liveBySlot[item.Slot] = item
-	}
+	liveBySlot := cubeSpendableInventory(selected)
 	type debit struct {
 		slot    inventory.SlotIndex
 		vnum    uint32

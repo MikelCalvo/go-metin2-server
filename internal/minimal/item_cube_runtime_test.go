@@ -1091,6 +1091,111 @@ func cubeMakeItemTemplates(t *testing.T) itemcatalog.Store {
 	})
 }
 
+func TestGameRuntimeCubeSpendableMaterials(t *testing.T) {
+	for _, tc := range []struct {
+		name        string
+		usableCount uint16
+		wantHint    string
+	}{
+		{"second stack sufficient", 2, "cube info 100 0 0"},
+		{"locked stack needed", 1, "cube info 0 0 0"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			tickets := loginticket.NewFileStore(t.TempDir())
+			accounts := accountstore.NewFileStore(t.TempDir())
+			owner := peerVisibilityCharacter("CubeSpendable", 0x010308c7, 0x020408c7, 1100, 2100, 0, 101, 201)
+			owner.Gold = 4242
+			owner.Inventory = []inventory.ItemInstance{
+				{ID: 1910, Vnum: 27002, Count: 1, Slot: 5, Locked: true},
+				{ID: 1911, Vnum: 27002, Count: tc.usableCount, Slot: 6},
+			}
+			owner.Quickslots = []loginticket.Quickslot{
+				{Position: 2, Type: quickslotproto.TypeItem, Slot: 5},
+				{Position: 4, Type: quickslotproto.TypeItem, Slot: 6},
+			}
+			login := "cube-spendable"
+			issuePeerTicket(t, tickets, login, 0x707071c7, owner)
+			if err := accounts.Save(accountstore.Account{Login: login, Empire: owner.Empire, Characters: cloneCharacters([]loginticket.Character{owner})}); err != nil {
+				t.Fatal(err)
+			}
+			runtime, err := newGameRuntimeWithStoresAndTransferTriggersAndItemStore(config.Service{LegacyAddr: ":13000", PublicAddr: "127.0.0.1"}, tickets, accounts, nil, nil, cubeMakeItemTemplates(t), nil)
+			if err != nil {
+				t.Fatal(err)
+			}
+			flow, _ := enterGameWithLoginTicket(t, runtime.SessionFactory(), login, 0x707071c7)
+			defer closeSessionFlow(t, flow)
+			command := func(message string) [][]byte {
+				out, err := flow.HandleClientFrame(decodeSingleFrame(t, chatproto.EncodeClientChat(chatproto.ClientChatPacket{Type: chatproto.ChatTypeTalking, Message: message})))
+				if err != nil {
+					t.Fatal(err)
+				}
+				return out
+			}
+			command("/open_cube")
+			first := command("/cube add 0 5")
+			if len(first) != 1 {
+				t.Fatalf("first binding frames: %d", len(first))
+			}
+			assertCubeCommandChatFrame(t, first[0], "cube info 0 0 0", "locked binding")
+			second := command("/cube add 1 6")
+			if len(second) != 1 {
+				t.Fatalf("second binding frames: %d", len(second))
+			}
+			assertCubeCommandChatFrame(t, second[0], tc.wantHint, "usable materials hint")
+			out := command("/cube make")
+			if tc.usableCount == 1 {
+				if len(out) != 1 {
+					t.Fatalf("insufficient make frames: %d", len(out))
+				}
+				assertCubeInfoChatFrame(t, out[0], cubeMakeInsufficientMaterialsInfoMessage, "insufficient usable materials")
+				assertExchangeAccountUnchanged(t, accounts, login, owner, "insufficient usable materials")
+				return
+			}
+			if len(out) != 6 {
+				t.Fatalf("success burst frames: %d", len(out))
+			}
+			del, err := itemproto.DecodeDel(decodeSingleFrame(t, out[0]))
+			if err != nil || del.Position.Cell != 6 {
+				t.Fatalf("usable material delete: %+v, %v", del, err)
+			}
+			quick, err := quickslotproto.DecodeDel(decodeSingleFrame(t, out[1]))
+			if err != nil || quick.Position != 4 {
+				t.Fatalf("usable quickslot delete: %+v, %v", quick, err)
+			}
+			reward, err := itemproto.DecodeSet(decodeSingleFrame(t, out[2]))
+			if err != nil || reward.Vnum != 27001 || reward.Count != 1 {
+				t.Fatalf("reward: %+v, %v", reward, err)
+			}
+			gold, err := worldproto.DecodePlayerPointChange(decodeSingleFrame(t, out[3]))
+			if err != nil || gold.Amount != -100 || gold.Value != 4142 {
+				t.Fatalf("gold: %+v, %v", gold, err)
+			}
+			assertCubeCommandChatFrame(t, out[4], "cube success 27001 1", "success")
+			assertCubeCommandChatFrame(t, out[5], "cube info 0 0 0", "after success")
+			stored, err := accounts.Load(login)
+			if err != nil {
+				t.Fatal(err)
+			}
+			character := stored.Characters[0]
+			if character.Gold != 4142 || len(character.Inventory) != 2 {
+				t.Fatalf("persisted character: %+v", character)
+			}
+			var lockedFound, rewardFound bool
+			for _, item := range character.Inventory {
+				if reflect.DeepEqual(item, owner.Inventory[0]) {
+					lockedFound = true
+				}
+				if item.Vnum == 27001 && item.Count == 1 {
+					rewardFound = true
+				}
+			}
+			if !lockedFound || !rewardFound || !reflect.DeepEqual(character.Quickslots, owner.Quickslots[:1]) {
+				t.Fatalf("inventory or quickslots: %+v %+v", character.Inventory, character.Quickslots)
+			}
+		})
+	}
+}
+
 func TestGameRuntimeCubeMakePercent100ConsumesGrantsPersistsAndEmitsBurst(t *testing.T) {
 	ticketStore := loginticket.NewFileStore(t.TempDir())
 	accounts := accountstore.NewFileStore(t.TempDir())
