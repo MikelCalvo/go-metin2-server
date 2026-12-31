@@ -2661,36 +2661,17 @@ func planCarriedItemConsumeChanges(items []inventory.ItemInstance, requirements 
 		}
 		materials = append(materials, itemcatalog.RefineMaterial{Vnum: requirement.ItemVnum, Count: int32(requirement.Count)})
 	}
-	// Reuse refine planning with an impossible source slot so every carried stack remains eligible,
-	// then drop any plan entries that land on excluded MYSHOP-listed cells.
-	plan, ok := planRefineMaterialChanges(items, inventory.CarriedInventorySlotCount, materials)
-	if !ok {
-		return nil, false
-	}
-	if len(exclude) == 0 {
-		return plan, true
-	}
-	filtered := make([]refineMaterialPlanEntry, 0, len(plan))
-	remainingByVnum := make(map[uint32]uint64, len(materials))
-	for _, material := range materials {
-		remainingByVnum[material.Vnum] += uint64(material.Count)
-	}
-	for _, entry := range plan {
-		if _, blocked := exclude[entry.Slot]; blocked {
-			continue
+	// Exclude listed cells before planning so later eligible stacks can pay.
+	if len(exclude) != 0 {
+		eligible := make([]inventory.ItemInstance, 0, len(items))
+		for _, item := range items {
+			if _, blocked := exclude[item.Slot]; !blocked {
+				eligible = append(eligible, item)
+			}
 		}
-		filtered = append(filtered, entry)
-		if remainingByVnum[entry.Vnum] < uint64(entry.Consume) {
-			return nil, false
-		}
-		remainingByVnum[entry.Vnum] -= uint64(entry.Consume)
+		items = eligible
 	}
-	for _, material := range materials {
-		if remainingByVnum[material.Vnum] != 0 {
-			return nil, false
-		}
-	}
-	return filtered, true
+	return planRefineMaterialChanges(items, inventory.CarriedInventorySlotCount, materials)
 }
 
 func (r *Runtime) SellMerchantItem(slot inventory.SlotIndex, count uint16, unitPrice uint64) (MerchantSellResult, bool) {

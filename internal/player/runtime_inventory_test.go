@@ -3014,6 +3014,32 @@ func TestRuntimeConsumeCarriedItemsRemovesAscendingStacksAndSkipsLocked(t *testi
 	}
 }
 
+func TestRuntimeConsumeExcludesSlotsBeforePlanning(t *testing.T) {
+	for _, vnum := range []uint32{50200, 71049} {
+		persisted := inventoryRuntimeCharacterFixture()
+		persisted.Inventory = []inventory.ItemInstance{
+			{ID: 1, Vnum: vnum, Count: 1, Slot: 4},
+			{ID: 2, Vnum: vnum, Count: 1, Slot: 6, Locked: true},
+			{ID: 3, Vnum: vnum, Count: 2, Slot: 8},
+			{ID: 4, Vnum: vnum, Count: 1, Slot: 9},
+		}
+		r := NewRuntime(persisted, SessionLink{Login: "peer-two", CharacterIndex: 1})
+		excluded := map[inventory.SlotIndex]struct{}{4: {}}
+		if !r.HasCarriedItemExcludingSlots(vnum, excluded) {
+			t.Errorf("vnum %d: unlisted stack not found", vnum)
+		}
+		result, ok := r.ConsumeCarriedItemsExcludingSlots([]CarriedItemConsumeRequirement{{ItemVnum: vnum, Count: 1}}, excluded)
+		if !ok || len(result.Changes) != 1 || result.Changes[0].Slot != 8 || result.Changes[0].Item.Count != 1 {
+			t.Errorf("vnum %d: incorrect consumption: %+v ok=%v", vnum, result, ok)
+		}
+		want := append([]inventory.ItemInstance(nil), persisted.Inventory...)
+		want[2].Count = 1
+		if !reflect.DeepEqual(r.LiveInventory(), want) {
+			t.Errorf("vnum %d: inventory got %+v want %+v", vnum, r.LiveInventory(), want)
+		}
+	}
+}
+
 func TestRuntimeHasCarriedItemExcludingSlotsSkipsLockedEquippedAndExcluded(t *testing.T) {
 	persisted := inventoryRuntimeCharacterFixture()
 	persisted.Inventory = []inventory.ItemInstance{

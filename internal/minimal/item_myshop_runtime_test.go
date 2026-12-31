@@ -997,6 +997,7 @@ func TestGameRuntimeMyShopOpenRejectsListedOnlyShopBagSilentlyWithoutMutation(t 
 	owner.Inventory = []inventory.ItemInstance{
 		{ID: 831, Vnum: 27001, Count: 1, Slot: 5},
 		{ID: 832, Vnum: myShopOpenShopBagVnum, Count: 1, Slot: 4},
+		{ID: 833, Vnum: myShopOpenShopBagVnum, Count: 1, Slot: 8, Locked: true},
 	}
 	login := "myshop-listed-bag"
 	issuePeerTicket(t, ticketStore, login, 0x70707109, owner)
@@ -1029,6 +1030,78 @@ func TestGameRuntimeMyShopOpenRejectsListedOnlyShopBagSilentlyWithoutMutation(t 
 		t.Fatalf("expected listed-only bag MYSHOP to emit no frames, got %d", len(out))
 	}
 	assertExchangeAccountUnchanged(t, accounts, login, owner, "myshop listed-only bag")
+}
+
+func TestGameRuntimeMyShopOpenSelectsUnlistedBagAfterListed(t *testing.T) {
+	for _, silk := range []bool{false, true} {
+		name := "ordinary"
+		vnum := uint32(myShopOpenShopBagVnum)
+		if silk {
+			name, vnum = "silk", myShopOpenSilkBagVnum
+		}
+		t.Run(name, func(t *testing.T) {
+			tickets := loginticket.NewFileStore(t.TempDir())
+			accounts := &giveIdentityAccountStore{Store: accountstore.NewFileStore(t.TempDir())}
+			owner := peerVisibilityCharacter("BagSelection", 0x01030901, 0x02040901, 1100, 2100, 0, 101, 201)
+			owner.Inventory = []inventory.ItemInstance{
+				{ID: 1, Vnum: vnum, Count: 1, Slot: 4},
+				{ID: 2, Vnum: vnum, Count: 1, Slot: 8},
+			}
+			if silk {
+				owner.Inventory = append(owner.Inventory, inventory.ItemInstance{ID: 3, Vnum: myShopOpenShopBagVnum, Count: 1, Slot: 9})
+			}
+			owner.Quickslots = []loginticket.Quickslot{{Position: 1, Type: quickslotproto.TypeItem, Slot: 4}, {Position: 2, Type: quickslotproto.TypeItem, Slot: 8}}
+			login := "bag-selection-" + name
+			issuePeerTicket(t, tickets, login, 0x70707301, owner)
+			if err := accounts.Save(accountstore.Account{Login: login, Empire: owner.Empire, Characters: cloneCharacters([]loginticket.Character{owner})}); err != nil {
+				t.Fatal(err)
+			}
+			items := newItemTemplateStore(t, []itemcatalog.Template{
+				{Vnum: myShopOpenShopBagVnum, Name: "Shop Bag", Stackable: true, MaxCount: 200},
+				{Vnum: myShopOpenSilkBagVnum, Name: "Silk Bag", Stackable: true, MaxCount: 200},
+			})
+			runtime, err := newGameRuntimeWithStoresAndTransferTriggersAndItemStore(config.Service{LegacyAddr: ":13000", PublicAddr: "127.0.0.1"}, tickets, accounts, nil, nil, items, nil)
+			if err != nil {
+				t.Fatal(err)
+			}
+			flow, _ := enterGameWithLoginTicket(t, runtime.SessionFactory(), login, 0x70707301)
+			defer closeSessionFlow(t, flow)
+			_ = flushServerFrames(t, flow)
+			packet := shopproto.EncodeClientMyShop(shopproto.ClientMyShopPacket{
+				Sign: "Private Shop", Items: []shopproto.ClientMyShopItem{{Vnum: vnum, Count: 1, Position: itemproto.InventoryPosition(4), Price: 100}},
+			})
+			if !silk {
+				accounts.failLogin = login
+				failed, err := flow.HandleClientFrame(decodeSingleFrame(t, packet))
+				if err != nil || len(failed) != 0 || len(flushServerFrames(t, flow)) != 0 {
+					t.Fatalf("failed save emitted frames or error: %d %v", len(failed), err)
+				}
+				assertExchangeAccountUnchanged(t, accounts, login, owner, "failed save")
+				accounts.failLogin = ""
+			}
+			out, err := flow.HandleClientFrame(decodeSingleFrame(t, packet))
+			if err != nil {
+				t.Fatal(err)
+			}
+			if silk {
+				assertMyShopOpenSuccessSignOnly(t, out, owner.VID, name)
+				assertExchangeAccountUnchanged(t, accounts, login, owner, name)
+			} else {
+				assertMyShopOpenSuccessBagAndSign(t, out, owner.VID, 8, name)
+				if len(out) != 3 {
+					t.Fatalf("expected ITEM_DEL, QUICKSLOT_DEL, SHOP_SIGN, got %d frames", len(out))
+				}
+				quickslot, err := quickslotproto.DecodeDel(decodeSingleFrame(t, out[1]))
+				if err != nil || quickslot.Position != 2 {
+					t.Fatalf("unexpected quickslot deletion: %+v %v", quickslot, err)
+				}
+				want := owner
+				want.Inventory = append([]inventory.ItemInstance(nil), owner.Inventory[:1]...)
+				want.Quickslots = append([]loginticket.Quickslot(nil), owner.Quickslots[:1]...)
+				assertExchangeAccountUnchanged(t, accounts, login, want, name)
+			}
+		})
+	}
 }
 
 func TestGameRuntimeMyShopOpenWithSilkBagSkipsShopBagConsume(t *testing.T) {
