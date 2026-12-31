@@ -2,6 +2,7 @@ package migratecli
 
 import (
 	"bytes"
+	"path/filepath"
 	"strings"
 	"testing"
 )
@@ -53,17 +54,11 @@ func TestRunImportExportCubeRecipeStateRequiresConfirmation(t *testing.T) {
 	}
 }
 
-func TestRunImportExportStatusRejectsCubeRecipeStateKind(t *testing.T) {
+func TestRunImportExportStatusAcceptsCubeRecipeStateKind(t *testing.T) {
 	var stdout bytes.Buffer
 	var stderr bytes.Buffer
-	code := Run([]string{"import-export-status", "--kind", "cube-recipe-state", "--import-result", "/tmp/missing-cube-recipe-state.json"}, strings.NewReader(""), &stdout, &stderr)
-	if code != exitUsage {
-		t.Fatalf("expected usage exit %d, got %d stderr=%q", exitUsage, code, stderr.String())
-	}
-	if stdout.Len() != 0 {
-		t.Fatalf("expected no stdout on usage error, got %q", stdout.String())
-	}
-	if !strings.Contains(stderr.String(), `unsupported import-export-status kind "cube-recipe-state"`) {
-		t.Fatalf("stderr = %q, want unsupported cube-recipe-state kind", stderr.String())
+	code := Run([]string{"import-export-status", "--kind", "cube-recipe-state", "--import-result", filepath.Join(t.TempDir(), "missing.json")}, nil, &stdout, &stderr)
+	if code != exitOK || !strings.Contains(stdout.String(), `"present": false`) || stderr.Len() != 0 {
+		t.Fatalf("expected absent status, got code=%d stdout=%q stderr=%q", code, stdout.String(), stderr.String())
 	}
 }

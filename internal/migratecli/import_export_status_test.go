@@ -39,6 +39,28 @@ func TestRunImportExportStatusReportsMissingResultWithoutOpeningDatabase(t *test
 	}
 }
 
+func TestImportStatusExistingKindSymlinkParentCompatibility(t *testing.T) {
+	dir := t.TempDir()
+	realDir := filepath.Join(dir, "real")
+	if err := os.Mkdir(realDir, 0700); err != nil {
+		t.Fatal(err)
+	}
+	raw := []byte(`{"migration_version":2,"migration_name":"account_character_roster","account_count":0,"character_count":0,"account_ids":[],"character_ids":[]}`)
+	if err := os.WriteFile(filepath.Join(realDir, "result"), raw, 0600); err != nil {
+		t.Fatal(err)
+	}
+	link := filepath.Join(dir, "link")
+	if err := os.Symlink(realDir, link); err != nil {
+		t.Fatal(err)
+	}
+	var out, stderr bytes.Buffer
+	code := Run([]string{"import-export-status", "--kind", "account-character-roster", "--import-result", filepath.Join(link, "result")}, nil, &out, &stderr)
+	var status importExportStatus
+	if code != exitOK || json.Unmarshal(out.Bytes(), &status) != nil || !status.Present || status.Kind != "account-character-roster" || status.ImportResultSHA256 != sha256Hex(raw) {
+		t.Fatalf("existing kind through symlinked parent: code=%d stdout=%q stderr=%q", code, out.String(), stderr.String())
+	}
+}
+
 func TestRunImportExportStatusReadsValidRosterResult(t *testing.T) {
 	_ = registerMigrateCLITestSQLDriver(t)
 	raw := []byte(`{"migration_version":2,"migration_name":"account_character_roster","account_count":0,"character_count":0,"account_ids":[],"character_ids":[]}`)
