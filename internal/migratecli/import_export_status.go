@@ -12,12 +12,14 @@ import (
 	"unicode/utf8"
 
 	"github.com/MikelCalvo/go-metin2-server/internal/accountstore"
+	"github.com/MikelCalvo/go-metin2-server/internal/cubestore"
 	"github.com/MikelCalvo/go-metin2-server/internal/itemstore"
 	"github.com/MikelCalvo/go-metin2-server/internal/loginticket"
 	"github.com/MikelCalvo/go-metin2-server/internal/queststate"
 	"github.com/MikelCalvo/go-metin2-server/internal/safeboxstore"
 	"github.com/MikelCalvo/go-metin2-server/internal/staticstore"
 	"github.com/MikelCalvo/go-metin2-server/internal/worldruntime"
+	"golang.org/x/sys/unix"
 )
 
 const (
@@ -57,7 +59,7 @@ func runImportExportStatus(args []string, stdout io.Writer, stderr io.Writer) in
 		printImportExportStatusUsage(stderr)
 		return exitUsage
 	}
-	if !isSupportedExportQuarantineKind(kind) {
+	if kind != "cube-recipe-state" && !isSupportedExportQuarantineKind(kind) {
 		fmt.Fprintf(stderr, "unsupported import-export-status kind %q\n", kind)
 		printImportExportStatusUsage(stderr)
 		return exitUsage
@@ -85,35 +87,28 @@ func readImportExportStatusFile(kind, path string) (any, bool, []byte, error) {
 	if trimmed == "" {
 		return nil, false, nil, fmt.Errorf("%w: import-result path is required", ErrImportExportStatus)
 	}
-	info, err := os.Lstat(trimmed)
+	file, err := openStatusNoSymlinks(trimmed)
 	if err != nil {
-		if errors.Is(err, os.ErrNotExist) {
+		if errors.Is(err, unix.ENOENT) {
 			return nil, false, nil, nil
 		}
-		return nil, false, nil, fmt.Errorf("%w: stat import-result: %v", ErrImportExportStatus, err)
-	}
-	if info.Mode()&os.ModeSymlink != 0 {
-		return nil, false, nil, fmt.Errorf("%w: import-result must not be a symlink: %s", ErrImportExportStatus, trimmed)
-	}
-	if !info.Mode().IsRegular() {
-		return nil, false, nil, fmt.Errorf("%w: import-result must be a regular file: %s", ErrImportExportStatus, trimmed)
-	}
-	file, err := os.Open(trimmed)
-	if err != nil {
-		return nil, false, nil, fmt.Errorf("%w: open import-result: %v", ErrImportExportStatus, err)
+		if errors.Is(err, unix.ELOOP) || errors.Is(err, unix.EMLINK) {
+			return nil, false, nil, fmt.Errorf("%w: import-result must not be a symlink", ErrImportExportStatus)
+		}
+		return nil, false, nil, fmt.Errorf("%w: cannot open import-result safely", ErrImportExportStatus)
 	}
 	defer file.Close()
 	openedInfo, err := file.Stat()
 	if err != nil {
-		return nil, false, nil, fmt.Errorf("%w: stat opened import-result: %v", ErrImportExportStatus, err)
+		return nil, false, nil, fmt.Errorf("%w: cannot stat import-result", ErrImportExportStatus)
 	}
 	if !openedInfo.Mode().IsRegular() {
-		return nil, false, nil, fmt.Errorf("%w: opened import-result must be a regular file: %s", ErrImportExportStatus, trimmed)
+		return nil, false, nil, fmt.Errorf("%w: import-result must be a regular file", ErrImportExportStatus)
 	}
 
 	raw, err := io.ReadAll(io.LimitReader(file, maxImportExportResultBytes+1))
 	if err != nil {
-		return nil, false, nil, fmt.Errorf("%w: read import-result: %v", ErrImportExportStatus, err)
+		return nil, false, nil, fmt.Errorf("%w: cannot read import-result", ErrImportExportStatus)
 	}
 	if len(raw) > maxImportExportResultBytes {
 		return nil, false, nil, fmt.Errorf("%w: import-result exceeds %d bytes", ErrImportExportStatus, maxImportExportResultBytes)
@@ -134,6 +129,12 @@ func decodeImportExportStatusResult(kind string, raw []byte) (any, error) {
 	}
 
 	switch kind {
+	case "cube-recipe-state":
+		var result cubestore.CubeRecipeStateImportResult
+		if err := decodeCubeStatusJSON(raw, &result); err != nil {
+			return nil, fmt.Errorf("%w: invalid cube import-result JSON", ErrImportExportStatus)
+		}
+		return normalizeCubeStatus(result)
 	case "account-character-roster":
 		var result accountstore.AccountCharacterRosterImportResult
 		if err := decodeStrictImportExportStatusJSON(raw, &result); err != nil {
@@ -197,6 +198,87 @@ func decodeImportExportStatusResult(kind string, raw []byte) (any, error) {
 	default:
 		return nil, fmt.Errorf("%w: unsupported kind %q", ErrImportExportStatus, kind)
 	}
+}
+
+// Anchor each open to its already-open parent and never follow a symlink.
+func openStatusNoSymlinks(path string) (*os.File, error) {
+	start := "."
+	if strings.HasPrefix(path, "/") {
+		start = "/"
+	}
+	fd, err := unix.Open(start, unix.O_RDONLY|unix.O_DIRECTORY|unix.O_CLOEXEC, 0)
+	if err != nil {
+		return nil, err
+	}
+	parts := strings.Split(path, "/")
+	for i, part := range parts {
+		if part == "" && i < len(parts)-1 {
+			continue
+		}
+		if part == "" {
+			part = "."
+		}
+		flags := unix.O_RDONLY | unix.O_CLOEXEC | unix.O_NOFOLLOW | unix.O_NONBLOCK
+		if i < len(parts)-1 {
+			flags |= unix.O_DIRECTORY
+		}
+		next, openErr := unix.Openat(fd, part, flags, 0)
+		unix.Close(fd)
+		if openErr != nil {
+			return nil, openErr
+		}
+		fd = next
+	}
+	return os.NewFile(uintptr(fd), "import-result"), nil
+}
+
+func decodeCubeStatusJSON(raw []byte, result *cubestore.CubeRecipeStateImportResult) error {
+	decoder := json.NewDecoder(bytes.NewReader(raw))
+	token, err := decoder.Token()
+	if err != nil || token != json.Delim('{') {
+		return ErrImportExportStatus
+	}
+	required := map[string]bool{"migration_version": false, "migration_name": false, "npc_count": false, "recipe_count": false, "material_count": false, "material_option_count": false, "npc_vnums": false}
+	seen := make(map[string]bool)
+	for decoder.More() {
+		token, err = decoder.Token()
+		key, ok := token.(string)
+		if err != nil || !ok || seen[key] {
+			return ErrImportExportStatus
+		}
+		if _, ok := required[key]; !ok && key != "replaced" {
+			return ErrImportExportStatus
+		}
+		seen[key] = true
+		var value json.RawMessage
+		if decoder.Decode(&value) != nil || bytes.Equal(bytes.TrimSpace(value), []byte("null")) {
+			return ErrImportExportStatus
+		}
+	}
+	for key := range required {
+		if !seen[key] {
+			return ErrImportExportStatus
+		}
+	}
+	return decodeStrictImportExportStatusJSON(raw, result)
+}
+
+func normalizeCubeStatus(r cubestore.CubeRecipeStateImportResult) (cubestore.CubeRecipeStateImportResult, error) {
+	invalid := func() (cubestore.CubeRecipeStateImportResult, error) {
+		return cubestore.CubeRecipeStateImportResult{}, fmt.Errorf("%w: invalid cube import-result metadata", ErrImportExportStatus)
+	}
+	if r.MigrationVersion != cubestore.CubeRecipeStateMigrationVersion || r.MigrationName != cubestore.CubeRecipeStateMigrationName || r.Replaced || r.NPCCount < 0 || r.RecipeCount < 0 || r.MaterialCount < 0 || r.MaterialOptionCount < 0 {
+		return invalid()
+	}
+	if r.NPCCount > len(r.NPCVnums) || (r.NPCCount == 0 && r.RecipeCount != 0) || (r.RecipeCount == 0 && (r.MaterialCount != 0 || r.MaterialOptionCount != 0)) || (r.MaterialOptionCount > 0 && (r.MaterialCount == 0 || r.MaterialOptionCount < 2 || (r.RecipeCount == 1 && r.MaterialOptionCount <= r.MaterialCount))) {
+		return invalid()
+	}
+	for i, v := range r.NPCVnums {
+		if v == 0 || (i > 0 && r.NPCVnums[i-1] >= v) {
+			return invalid()
+		}
+	}
+	return r, nil
 }
 
 func decodeStrictImportExportStatusJSON(raw []byte, dest any) error {
@@ -448,4 +530,5 @@ func printImportExportStatusUsage(w io.Writer) {
 	for _, kind := range exportQuarantineKinds {
 		fmt.Fprintf(w, "  %s\n", kind)
 	}
+	fmt.Fprintln(w, "  cube-recipe-state")
 }

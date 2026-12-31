@@ -1,5 +1,19 @@
 # PvE vertical authored cube-recipe FileStore — 2026-09-08
 
+## Offline import-result status contract
+
+`import-export-status` accepts insert-only `cube-recipe-state` 0031 metadata:
+all fields are required, with unique JSON keys, exact migration identity,
+nonnegative counts and sorted unique positive NPC identifiers. NPC rows cannot
+exceed the declared scope; recipes need NPC rows and materials need recipes.
+Alternative rows require a nonempty base and another nonempty alternative;
+for a single recipe their count must exceed the base material count. Scope-only
+NPCs are valid. Replace results are outside this slice. Status reads at most 128 KiB
+from a regular file, without following symlinks in any path component; missing
+paths remain absent. Errors must not expose paths, payloads, SQL or DSNs. It
+returns metadata and the SHA-256 of exact file bytes, never touches SQL or live
+stores, and does not attest tree completeness or integrate a drill.
+
 ## Objective
 
 Close the remaining honesty gap after
