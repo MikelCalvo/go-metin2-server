@@ -8,9 +8,12 @@ import (
 	"github.com/MikelCalvo/go-metin2-server/internal/accountstore"
 	"github.com/MikelCalvo/go-metin2-server/internal/config"
 	"github.com/MikelCalvo/go-metin2-server/internal/interactionstore"
+	"github.com/MikelCalvo/go-metin2-server/internal/inventory"
 	"github.com/MikelCalvo/go-metin2-server/internal/loginticket"
 	interactproto "github.com/MikelCalvo/go-metin2-server/internal/proto/interact"
+	itemproto "github.com/MikelCalvo/go-metin2-server/internal/proto/item"
 	shopproto "github.com/MikelCalvo/go-metin2-server/internal/proto/shop"
+	worldproto "github.com/MikelCalvo/go-metin2-server/internal/proto/world"
 )
 
 func TestGameRuntimeInteractionDefinitionsReturnsSortedSnapshot(t *testing.T) {
@@ -201,6 +204,106 @@ func TestGameRuntimeAuthoredMultiTabShopPreviewPersistsAndOpensStartEx(t *testin
 	buyOut, err := flow.HandleClientFrame(decodeSingleFrame(t, shopproto.EncodeClientBuy(shopproto.ClientBuyPacket{CatalogSlot: 0})))
 	if err != nil || len(buyOut) != 0 {
 		t.Fatalf("expected multi-tab BUY to stay fail-closed until tab addressing is frozen: out=%d err=%v", len(buyOut), err)
+	}
+}
+
+func TestGoldTabMerchantSellByInventoryCell(t *testing.T) {
+	cases := []struct {
+		name          string
+		raw           []byte
+		locked, stale bool
+		remaining     uint16
+		gold          int32
+		invalid       bool
+	}{
+		{name: "SELL whole", raw: shopproto.EncodeClientSell(shopproto.ClientSellPacket{Slot: 5}), gold: 128},
+		{name: "SELL2 partial", raw: shopproto.EncodeClientSell2(shopproto.ClientSell2Packet{Slot: 5, Count: 2}), remaining: 1, gold: 127},
+		{name: "locked", raw: shopproto.EncodeClientSell(shopproto.ClientSellPacket{Slot: 5}), locked: true, invalid: true},
+		{name: "zero", raw: shopproto.EncodeClientSell2(shopproto.ClientSell2Packet{Slot: 5, Count: 0}), invalid: true},
+		{name: "over count", raw: shopproto.EncodeClientSell2(shopproto.ClientSell2Packet{Slot: 5, Count: 4}), invalid: true},
+		{name: "stale", raw: shopproto.EncodeClientSell2(shopproto.ClientSell2Packet{Slot: 5, Count: 2}), stale: true},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			definition := defaultMerchantCatalogDefinition()
+			definition.Tabs = []interactionstore.MerchantCatalogTab{{Name: "First", CoinType: interactionstore.ShopCoinTypeGold}, {Name: "Second", CoinType: interactionstore.ShopCoinTypeGold}}
+			definition.Catalog = []interactionstore.MerchantCatalogEntry{{Tab: 0, Slot: 0, ItemVnum: 27001, Price: 50, Count: 1}, {Tab: 1, Slot: 0, ItemVnum: 11200, Price: 500, Count: 1}}
+			buyer := merchantBuyerCharacter("GoldTabSeller", 0x01040120, 0x02050120, 125, []inventory.ItemInstance{{ID: 77, Vnum: 27001, Count: 3, Slot: 5, Locked: tc.locked}})
+			runtime, accounts, flow, actorID, login := setupMerchantBuySessionWithCatalogDefinition(t, "gold-tab-seller", 0x20202020, buyer, definition)
+			defer closeSessionFlow(t, flow)
+			out, err := flow.HandleClientFrame(decodeSingleFrame(t, interactproto.EncodeRequest(interactproto.RequestPacket{TargetVID: uint32(actorID)})))
+			if err != nil || len(out) != 1 {
+				t.Fatalf("open: frames=%d err=%v", len(out), err)
+			}
+			if _, err := shopproto.DecodeServerStartEx(decodeSingleFrame(t, out[0])); err != nil {
+				t.Fatalf("START_EX: %v", err)
+			}
+			buy, err := flow.HandleClientFrame(decodeSingleFrame(t, shopproto.EncodeClientBuy(shopproto.ClientBuyPacket{CatalogSlot: 0})))
+			if err != nil || len(buy) != 0 {
+				t.Fatalf("tab BUY must remain closed: frames=%d err=%v", len(buy), err)
+			}
+			assertMerchantStateUnchanged(t, runtime, accounts, login, buyer, "tab buy")
+			if tc.stale {
+				definition.Catalog[0].Price++
+				if _, err := runtime.UpsertInteractionDefinition(definition); err != nil {
+					t.Fatal(err)
+				}
+			}
+			out, err = flow.HandleClientFrame(decodeSingleFrame(t, tc.raw))
+			if err != nil {
+				t.Fatal(err)
+			}
+			if tc.stale {
+				if len(out) != 1 {
+					t.Fatalf("stale frames=%d", len(out))
+				}
+				if err := shopproto.DecodeServerEnd(decodeSingleFrame(t, out[0])); err != nil {
+					t.Fatal(err)
+				}
+				assertMerchantStateUnchanged(t, runtime, accounts, login, buyer, tc.name)
+				return
+			}
+			if tc.invalid {
+				if len(out) != 1 {
+					t.Fatalf("invalid frames=%d", len(out))
+				}
+				if err := shopproto.DecodeServerInvalidPos(decodeSingleFrame(t, out[0])); err != nil {
+					t.Fatal(err)
+				}
+				assertMerchantStateUnchanged(t, runtime, accounts, login, buyer, tc.name)
+				return
+			}
+			if len(out) != 2 {
+				t.Fatalf("success frames=%d", len(out))
+			}
+			if tc.remaining == 0 {
+				del, err := itemproto.DecodeDel(decodeSingleFrame(t, out[0]))
+				if err != nil || del.Position != itemproto.InventoryPosition(5) {
+					t.Fatalf("delete=%+v err=%v", del, err)
+				}
+			} else {
+				update, err := itemproto.DecodeUpdate(decodeSingleFrame(t, out[0]))
+				if err != nil || update.Position != itemproto.InventoryPosition(5) || update.Count != uint8(tc.remaining) {
+					t.Fatalf("update=%+v err=%v", update, err)
+				}
+			}
+			point, err := worldproto.DecodePlayerPointChange(decodeSingleFrame(t, out[1]))
+			if err != nil || point.VID != buyer.VID || point.Type != bootstrapGoldPointType || point.Amount != tc.gold-125 || point.Value != tc.gold {
+				t.Fatalf("gold frame=%+v err=%v", point, err)
+			}
+			account, err := accounts.Load(login)
+			if err != nil {
+				t.Fatal(err)
+			}
+			want := []inventory.ItemInstance(nil)
+			if tc.remaining != 0 {
+				want = []inventory.ItemInstance{{ID: 77, Vnum: 27001, Count: tc.remaining, Slot: 5}}
+			}
+			got := account.Characters[0]
+			if got.Gold != uint64(tc.gold) || len(got.Inventory) != len(want) || (len(want) != 0 && !reflect.DeepEqual(got.Inventory, want)) {
+				t.Fatalf("reloaded gold/inventory=%d %+v want=%d %+v", got.Gold, got.Inventory, tc.gold, want)
+			}
+		})
 	}
 }
 

@@ -297,7 +297,8 @@ The first runtime presentation seam is now owned for authored NPC `shop_preview`
 
 Transaction behavior remains deliberately narrower than presentation:
 - client `BUY` addressing is still only frozen for the flat catalog, so `BUY` against an authored multi-tab window stays fail-closed with no mutation or result frame until a dedicated tab-addressing capture owns it
-- `SELL` / `SELL2` are likewise not widened by this presentation seam
+- `SELL` targets a carried inventory cell and sells the whole stack; `SELL2` targets a carried cell and an explicit nonzero count. Neither addresses a tab. While an authored gold-tab NPC window is open they use the same validation, template sell price, atomic persistence and inventory/gold response as the flat NPC shop, including the stale-context close path and existing failures. A blocked item or invalid count cannot mutate inventory or gold.
+- guest private-shop `SELL` / `SELL2` remain silent fail-closed; no new result messages are introduced
 - secondary-coin purchase/debit, `NOT_ENOUGH_MONEY_EX`, tax/empire multipliers, mall checkout, and player-shop `START_EX` remain out of scope
 
 ### Frozen `GC::SHOP UPDATE_ITEM` codec seam
