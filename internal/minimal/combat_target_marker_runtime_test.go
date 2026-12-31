@@ -6,6 +6,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/MikelCalvo/go-metin2-server/internal/accountstore"
 	"github.com/MikelCalvo/go-metin2-server/internal/config"
 	"github.com/MikelCalvo/go-metin2-server/internal/contentbundle"
 	"github.com/MikelCalvo/go-metin2-server/internal/interactionstore"
@@ -16,6 +17,131 @@ import (
 	"github.com/MikelCalvo/go-metin2-server/internal/staticstore"
 	"github.com/MikelCalvo/go-metin2-server/internal/worldruntime"
 )
+
+func TestTransferMarkerDelete(t *testing.T) {
+	for _, tc := range []struct {
+		name, mode                string
+		pending, markerless, fail bool
+	}{
+		{name: "move", mode: "move"},
+		{name: "sync-pending-create", mode: "sync", pending: true},
+		{name: "markerless", mode: "move", markerless: true},
+		{name: "failed-save", mode: "move", fail: true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			store := loginticket.NewFileStore(t.TempDir())
+			owner := peerVisibilityCharacter("TransferMarkerOwner", 0x010303A1, 0x020403A1, 1100, 2100, 0, 101, 201)
+			peer := peerVisibilityCharacter("TransferMarkerPeer", 0x010303A2, 0x020403A2, 1120, 2100, 0, 102, 202)
+			issuePeerTicket(t, store, "transfer-marker-owner", 0xA3A3A3A1, owner)
+			issuePeerTicket(t, store, "transfer-marker-peer", 0xA3A3A3A2, peer)
+			var accounts accountstore.Store
+			if tc.fail {
+				accounts = newPreloadedFailingAccountStore(accountstore.Account{Login: "transfer-marker-owner", Empire: owner.Empire, Characters: []loginticket.Character{owner}}, accountstore.Account{Login: "transfer-marker-peer", Empire: peer.Empire, Characters: []loginticket.Character{peer}})
+			}
+			runtime, err := newGameRuntimeWithAccountStoreAndTransferTriggers(config.Service{LegacyAddr: ":13000", PublicAddr: "127.0.0.1"}, store, accounts, []bootstrapTransferTrigger{{SourceMapIndex: bootstrapMapIndex, SourceX: 1500, SourceY: 2600, TargetMapIndex: 42, TargetX: 1700, TargetY: 2800}})
+			if err != nil {
+				t.Fatal(err)
+			}
+			name := "TransferMarkerDummy"
+			if tc.markerless {
+				name = "ActorNameExactlyThirtyThreeBytes!"
+			}
+			actor, ok := runtime.sharedWorld.RegisterStaticActorWithCombatKind(0, name, bootstrapMapIndex, 1200, 2200, 20350, worldruntime.StaticActorCombatKindTrainingDummy)
+			if !ok {
+				t.Fatal("register actor")
+			}
+			vid := uint32(actor.EntityID)
+			flow, _ := enterGameWithLoginTicket(t, runtime.SessionFactory(), "transfer-marker-owner", 0xA3A3A3A1)
+			defer closeSessionFlow(t, flow)
+			peerFlow, _ := enterGameWithLoginTicket(t, runtime.SessionFactory(), "transfer-marker-peer", 0xA3A3A3A2)
+			defer closeSessionFlow(t, peerFlow)
+			flushServerFrames(t, flow)
+			flushServerFrames(t, peerFlow)
+			out, err := flow.HandleClientFrame(decodeSingleFrame(t, combatproto.EncodeClientTarget(combatproto.ClientTargetPacket{TargetVID: vid})))
+			if err != nil || len(out) != 1 {
+				t.Fatalf("select: %d %v", len(out), err)
+			}
+			if !tc.pending {
+				frames := flushServerFrames(t, flow)
+				if tc.markerless {
+					if len(frames) != 0 {
+						t.Fatalf("markerless create: %d", len(frames))
+					}
+				} else {
+					if len(frames) != 1 {
+						t.Fatalf("create count: %d", len(frames))
+					}
+					p, err := combatproto.DecodeServerTargetCreateNew(decodeSingleFrame(t, frames[0]))
+					if err != nil || p.ID != int32(vid) {
+						t.Fatalf("create: %+v %v", p, err)
+					}
+				}
+			}
+			var raw []byte
+			if tc.mode == "sync" {
+				raw = movep.EncodeSyncPosition(movep.SyncPositionPacket{Elements: []movep.SyncPositionElement{{VID: owner.VID, X: 1500, Y: 2600}}})
+			} else {
+				raw = movep.EncodeMove(movep.MovePacket{Func: 1, X: 1500, Y: 2600})
+			}
+			out, err = flow.HandleClientFrame(decodeSingleFrame(t, raw))
+			if err != nil {
+				t.Fatal(err)
+			}
+			if tc.fail {
+				if len(out) != 0 {
+					t.Fatalf("failed transfer replied: %d", len(out))
+				}
+			} else {
+				assertSelfWarpClosesTransfer(t, out, 1700, 2800)
+				clearCount := 0
+				for _, frame := range out {
+					p, e := combatproto.DecodeServerTarget(decodeSingleFrame(t, frame))
+					if e == nil {
+						if p.TargetVID != 0 || p.HPPercent != 0 {
+							t.Fatalf("bad origin clear: %+v", p)
+						}
+						clearCount++
+					}
+					if _, e := combatproto.DecodeServerTargetDelete(decodeSingleFrame(t, frame)); e == nil {
+						t.Fatal("delete in transfer reply, not pending path")
+					}
+				}
+				if clearCount != 1 {
+					t.Fatalf("origin clear count: %d", clearCount)
+				}
+			}
+			queued := flushServerFrames(t, flow)
+			if tc.pending {
+				if len(queued) == 0 {
+					t.Fatal("missing pending create")
+				}
+				p, e := combatproto.DecodeServerTargetCreateNew(decodeSingleFrame(t, queued[0]))
+				if e != nil || p.ID != int32(vid) {
+					t.Fatalf("pending create: %+v %v", p, e)
+				}
+				queued = queued[1:]
+			}
+			if tc.fail || tc.markerless {
+				if len(queued) != 0 {
+					t.Fatalf("unexpected delete: %d frames", len(queued))
+				}
+			} else {
+				assertSelfOnlyTargetDelete(t, queued, int32(vid))
+			}
+			for _, frame := range flushServerFrames(t, peerFlow) {
+				if p, e := combatproto.DecodeServerTargetDelete(decodeSingleFrame(t, frame)); e == nil {
+					t.Fatalf("peer delete: %+v", p)
+				}
+			}
+			if !tc.fail {
+				out, err = flow.HandleClientFrame(decodeSingleFrame(t, combatproto.EncodeClientTarget(combatproto.ClientTargetPacket{})))
+				if err != nil || len(out) != 0 || len(flushServerFrames(t, flow)) != 0 {
+					t.Fatalf("repeat clear: %d %v", len(out), err)
+				}
+			}
+		})
+	}
+}
 
 func TestReturnHomeMarkerDeletePendingMarkerlessAndRepeated(t *testing.T) {
 	for _, tc := range []struct {

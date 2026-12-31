@@ -5856,6 +5856,12 @@ func (r *sharedWorldRegistry) transfer(id uint64, character loginticket.Characte
 	}
 	var combatTargetClearFrames [][]byte
 	if targetVID, selected := r.sessionCombatTargetLocked(id); selected {
+		if targetVID != 0 && r.sessionCombatMarkers[id] == targetVID {
+			if entry, connected := r.sessionEntryLocked(id); connected && entry.FrameSink != nil {
+				entry.FrameSink.Enqueue([][]byte{combatproto.EncodeServerTargetDelete(combatproto.ServerTargetDeletePacket{ID: int32(targetVID)})})
+			}
+		}
+		delete(r.sessionCombatMarkers, id)
 		r.clearSessionCombatTargetLocked(id)
 		if clearRaw := combatproto.EncodeServerClearTarget(); targetVID != 0 && clearRaw != nil {
 			combatTargetClearFrames = [][]byte{clearRaw}

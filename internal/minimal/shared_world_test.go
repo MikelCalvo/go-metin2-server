@@ -46188,6 +46188,7 @@ func TestGameSessionFlowPracticeMobImmediateRetaliationPointLossPersistsAcrossTr
 	if !foundTransferPointChange {
 		t.Fatal("expected transfer rebootstrap to include a self bootstrap point-change frame for the owner")
 	}
+	assertSelfOnlyTargetDelete(t, flushServerFrames(t, flow), int32(targetVID))
 
 	currentTime = currentTime.Add(time.Second)
 	if queued := flushServerFrames(t, flow); len(queued) != 0 {
@@ -46336,6 +46337,7 @@ func TestGameSessionFlowPracticeMobTransferRebootstrapStopsPendingRetaliationAnd
 	if peerDelete.VID != owner.VID {
 		t.Fatalf("expected watcher peer-delete for owner VID after owner transfer, got %+v", peerDelete)
 	}
+	assertSelfOnlyTargetDelete(t, flushServerFrames(t, ownerFlow), int32(targetVID))
 
 	releasedTargetOut, err := watcherFlow.HandleClientFrame(decodeSingleFrame(t, combatproto.EncodeClientTarget(combatproto.ClientTargetPacket{TargetVID: targetVID})))
 	if err != nil {
@@ -46481,6 +46483,7 @@ func TestGameSessionFlowPracticeMobWarpRebootstrapQueuesTargetClearAndReleasesAg
 	if peerDelete.VID != owner.VID {
 		t.Fatalf("expected watcher peer-delete for owner VID after owner warp, got %+v", peerDelete)
 	}
+	assertSelfOnlyTargetDelete(t, flushServerFrames(t, ownerFlow), int32(targetVID))
 
 	releasedTargetOut, err := watcherFlow.HandleClientFrame(decodeSingleFrame(t, combatproto.EncodeClientTarget(combatproto.ClientTargetPacket{TargetVID: targetVID})))
 	if err != nil {
@@ -56433,6 +56436,7 @@ func TestGameSessionFlowStaticActorCombatTargetClearsAcrossTransferRebootstrap(t
 		t.Fatal("expected transfer rebootstrap frames after first move trigger")
 	}
 	assertSelfWarpClosesTransfer(t, transferOut, 1700, 2800)
+	assertSelfOnlyTargetDelete(t, flushServerFrames(t, flow), int32(actor.EntityID))
 	returnOut, err := flow.HandleClientFrame(decodeSingleFrame(t, movep.EncodeMove(movep.MovePacket{Func: 1, Arg: 0, Rot: 12, X: 1700, Y: 2800, Time: 0x21222325})))
 	if err != nil {
 		t.Fatalf("unexpected return transfer move error: %v", err)

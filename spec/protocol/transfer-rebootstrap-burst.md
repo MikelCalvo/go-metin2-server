@@ -44,6 +44,8 @@ It closes the self transfer reply: the relocated character burst and the visibil
 It does not change channel, replay `PHASE(LOADING)` / `PHASE(GAME)`, or replace the rebootstrap burst.
 Busy-window close frames that already precede the burst (`GC::SHOP END`, exchange `END`, safebox / cube / private-shop close) still precede both the burst and `GC::WARP`.
 
+When a successful transfer clears a selection with a successfully queued matching combat marker, one self-only `TARGET_DELETE` is queued on the owner's pending frame path. A pending create stays ahead of it. The origin `TARGET(0, 0)` and burst, visibility and warp ordering remain unchanged. Failed transfers, markerless selections, repeated clears and fresh socket resets produce no transfer delete; peer sockets receive none. Same-socket `/phase_select` retains its separate marker-reset contract.
+
 ## Self rebootstrap frames
 
 The moved player first receives the relocated selected-character burst in this exact order:
