@@ -2,16 +2,18 @@
 
 ## Offline import-result status contract
 
-`import-export-status` accepts insert-only `cube-recipe-state` 0031 metadata:
-all fields are required, with unique JSON keys, exact migration identity,
-nonnegative counts and sorted unique positive NPC identifiers. NPC rows cannot
-exceed the declared scope; recipes need NPC rows and materials need recipes.
-Alternative rows require a nonempty base and another nonempty alternative;
-for a single recipe their count must exceed the base material count. Scope-only
-NPCs are valid. Replace results are outside this slice. Status reads at most 128 KiB
-from a regular file, without following symlinks in any path component; missing
-paths remain absent. Errors must not expose paths, payloads, SQL or DSNs. It
-returns metadata and the SHA-256 of exact file bytes, never touches SQL or live
+`import-export-status` accepts insert-only and explicitly scoped-replaced
+`cube-recipe-state` 0031 metadata. The existing `replaced` indicator is optional,
+boolean and non-null; true is retained in the status result, while false or absent
+is omitted as in the import result. All other fields are required, with unique
+JSON keys, exact migration identity, nonnegative counts and sorted unique positive
+NPC identifiers. NPC rows cannot exceed the declared scope; recipes need NPC rows
+and materials need recipes. Alternative rows require a nonempty base and another
+nonempty alternative; for a single recipe their count must exceed the base material
+count. Scope-only NPCs and empty scopes are valid even for replacement. Status reads
+at most 128 KiB from a regular file, without following symlinks in any path component;
+missing paths remain absent. Errors must not expose paths, payloads, SQL or DSNs.
+It returns metadata and the SHA-256 of exact file bytes, never touches SQL or live
 stores, and does not attest tree completeness or integrate a drill.
 
 ## Objective
@@ -128,7 +130,8 @@ quarantined NPC scope, then inserts canonical rows in the same transaction.
 Unlisted NPCs remain untouched; an explicit scoped NPC without rows wipes that
 NPC, while an empty scope changes nothing. Failures roll back the scope.
 Success emits metadata only; failures must not expose recipe data, SQL or DSNs.
-Import-result status, tree and drill sets stay closed; no daemon wiring,
+The standalone offline import-result inspector accepts this metadata, including
+scoped replacement. Shared tree and drill sets stay closed; no daemon wiring,
 production driver or automatic import is added.
 
 ## Verification

@@ -278,7 +278,7 @@ func normalizeCubeStatus(r cubestore.CubeRecipeStateImportResult) (cubestore.Cub
 	invalid := func() (cubestore.CubeRecipeStateImportResult, error) {
 		return cubestore.CubeRecipeStateImportResult{}, fmt.Errorf("%w: invalid cube import-result metadata", ErrImportExportStatus)
 	}
-	if r.MigrationVersion != cubestore.CubeRecipeStateMigrationVersion || r.MigrationName != cubestore.CubeRecipeStateMigrationName || r.Replaced || r.NPCCount < 0 || r.RecipeCount < 0 || r.MaterialCount < 0 || r.MaterialOptionCount < 0 {
+	if r.MigrationVersion != cubestore.CubeRecipeStateMigrationVersion || r.MigrationName != cubestore.CubeRecipeStateMigrationName || r.NPCCount < 0 || r.RecipeCount < 0 || r.MaterialCount < 0 || r.MaterialOptionCount < 0 {
 		return invalid()
 	}
 	if r.NPCCount > len(r.NPCVnums) || (r.NPCCount == 0 && r.RecipeCount != 0) || (r.RecipeCount == 0 && (r.MaterialCount != 0 || r.MaterialOptionCount != 0)) || (r.MaterialOptionCount > 0 && (r.MaterialCount == 0 || r.MaterialOptionCount < 2 || (r.RecipeCount == 1 && r.MaterialOptionCount <= r.MaterialCount))) {

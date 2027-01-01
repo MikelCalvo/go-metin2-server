@@ -293,9 +293,11 @@ or quarantined export, inserts transactionally by default, and returns
 metadata only. With both `--i-confirm-sql-import` and
 `--i-confirm-scoped-replace`, it transactionally replaces only the quarantined
 NPC scope, including a scoped NPC explicitly supplied without rows (a wipe).
-An empty scope changes nothing; unlisted NPCs remain untouched. Result status,
-tree and drill do not support this kind; there is no automatic FileStore import
-or daemon cutover.
+An empty scope changes nothing; unlisted NPCs remain untouched. Offline
+`import-export-status --kind cube-recipe-state --import-result <path>` validates
+and reports the retained metadata, including `replaced` when true; it does not
+open a database. Tree and drill do not support this kind; there is no automatic
+FileStore import or daemon cutover.
 
 After schema migrations are applied, operators can backfill retained migration-shaped exports with `metin2-migrate import-export --kind <kind> --export <path> --driver <driver> --dsn <dsn> --i-confirm-sql-import`. This reuses the programmatic `Import*` seams (insert-only by default; no silent upsert) and still does not register a stock production driver. The following shared kinds also accept opt-in `--i-confirm-scoped-replace` to delete-then-insert only that export's scope inside one transaction: tip-`0002` `account-character-roster`, tip-`0003` `character-item-state`, tip-`0004` `character-quest-state`, tip-`0011` `character-point-state`, tip-`0015` `character-safebox-state`, tip-`0023` `character-myshop-unit-prices`, tip-`0010` `bootstrap-ground-item-state`, tip-`0009` `item-template-state`, tip-`0013` `static-actor-content-state`, and tip-`0007` `auth-login-ticket-handoff`. See the matching GREEN plans under `docs/plans/2026-08-31` through `2026-09-03` and [CLI import-export](../plans/2026-08-27-cli-import-export.md).
 

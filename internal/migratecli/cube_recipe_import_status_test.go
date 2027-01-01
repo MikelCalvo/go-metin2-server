@@ -7,7 +7,77 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+
+	"github.com/MikelCalvo/go-metin2-server/internal/cubestore"
 )
+
+func TestCubeStatusReplacement(t *testing.T) {
+	base := `{"migration_version":31,"migration_name":"cube_recipe_state","npc_count":1,"recipe_count":1,"material_count":1,"material_option_count":2,"npc_vnums":[20022]}`
+	wipe := `{"migration_version":31,"migration_name":"cube_recipe_state","npc_count":0,"recipe_count":0,"material_count":0,"material_option_count":0,"npc_vnums":[20022],"replaced":true}`
+	empty := strings.Replace(wipe, "[20022]", "[]", 1)
+	replaced := strings.Replace(base, "}", `,"replaced":true}`, 1)
+	for _, tc := range []struct {
+		name, raw                         string
+		replaced                          bool
+		npcs, recipes, materials, options int
+		ids                               string
+	}{
+		{"insert", base, false, 1, 1, 1, 2, "[20022]"},
+		{"explicit false", strings.Replace(base, "}", `,"replaced":false}`, 1), false, 1, 1, 1, 2, "[20022]"},
+		{"replace", replaced, true, 1, 1, 1, 2, "[20022]"},
+		{"wipe", wipe, true, 0, 0, 0, 0, "[20022]"},
+		{"empty scope", empty, true, 0, 0, 0, 0, "[]"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			path := filepath.Join(t.TempDir(), "result")
+			if err := os.WriteFile(path, []byte(tc.raw), 0600); err != nil {
+				t.Fatal(err)
+			}
+			var out, stderr bytes.Buffer
+			code := Run([]string{"import-export-status", "--kind", "cube-recipe-state", "--import-result", path}, nil, &out, &stderr)
+			var status struct {
+				Format  string                                `json:"format"`
+				Present bool                                  `json:"present"`
+				Kind    string                                `json:"kind"`
+				SHA     string                                `json:"import_result_sha256"`
+				Result  cubestore.CubeRecipeStateImportResult `json:"result"`
+			}
+			if err := json.Unmarshal(out.Bytes(), &status); code != 0 || err != nil {
+				t.Fatalf("status: %d %q %q: %v", code, out.String(), stderr.String(), err)
+			}
+			ids, _ := json.Marshal(status.Result.NPCVnums)
+			r := status.Result
+			if status.Format != importExportStatusFormat || !status.Present || status.Kind != "cube-recipe-state" || status.SHA != sha256Hex([]byte(tc.raw)) || r.MigrationVersion != 31 || r.MigrationName != "cube_recipe_state" || r.Replaced != tc.replaced || r.NPCCount != tc.npcs || r.RecipeCount != tc.recipes || r.MaterialCount != tc.materials || r.MaterialOptionCount != tc.options || string(ids) != tc.ids {
+				t.Fatalf("unexpected status: %s", out.String())
+			}
+			if strings.Contains(out.String(), `"replaced"`) != tc.replaced {
+				t.Fatalf("unexpected replaced serialization: %s", out.String())
+			}
+		})
+	}
+	bad := map[string]string{
+		"null":                strings.Replace(replaced, `"replaced":true`, `"replaced":null`, 1),
+		"string":              strings.Replace(replaced, `"replaced":true`, `"replaced":"true"`, 1),
+		"number":              strings.Replace(replaced, `"replaced":true`, `"replaced":1`, 1),
+		"duplicate":           strings.Replace(replaced, "}", `,"replaced":false}`, 1),
+		"wrong identity":      strings.Replace(replaced, "cube_recipe_state", "secret-payload", 1),
+		"scope contradiction": strings.Replace(replaced, `"npc_vnums":[20022]`, `"npc_vnums":[]`, 1),
+		"count contradiction": strings.Replace(replaced, `"recipe_count":1`, `"recipe_count":0`, 1),
+		"unknown payload":     strings.Replace(replaced, "}", `,"recipes":"secret-payload"}`, 1),
+	}
+	for name, raw := range bad {
+		t.Run(name, func(t *testing.T) {
+			path := filepath.Join(t.TempDir(), "result")
+			if err := os.WriteFile(path, []byte(raw), 0600); err != nil {
+				t.Fatal(err)
+			}
+			var out, stderr bytes.Buffer
+			if code := Run([]string{"import-export-status", "--kind", "cube-recipe-state", "--import-result", path}, nil, &out, &stderr); code != exitError || out.Len() != 0 || strings.Contains(stderr.String(), "secret-payload") || strings.Contains(stderr.String(), path) {
+				t.Fatalf("invalid: %d %q %q", code, out.String(), stderr.String())
+			}
+		})
+	}
+}
 
 func TestCubeStatusRecovery(t *testing.T) {
 	dir := t.TempDir()
@@ -45,7 +115,6 @@ func TestCubeStatusRecovery(t *testing.T) {
 		"missing count":       strings.Replace(valid, `"material_count":1,`, "", 1),
 		"null count":          strings.Replace(valid, `"material_count":1`, `"material_count":null`, 1),
 		"duplicate field":     strings.Replace(valid, "}", `,"recipe_count":1}`, 1),
-		"replace":             strings.Replace(valid, "}", `,"replaced":true}`, 1),
 		"unknown":             strings.Replace(valid, "}", `,"secret-payload":123}`, 1),
 		"trailing":            valid + "{}", "invalid UTF8": valid + string([]byte{0xff}), "oversize": strings.Repeat(" ", maxImportExportResultBytes+1),
 	}
