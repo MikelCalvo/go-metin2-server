@@ -641,6 +641,7 @@ type gameRuntime struct {
 	merchantStockMu         sync.Mutex
 	merchantStock           map[merchantStockKey]merchantStockState
 	questFlagGraphs         []contentbundle.QuestFlagGraph
+	pickupQuestWriters      []contentbundle.PickupQuestWriter
 	weightedDropMu          sync.RWMutex
 	weightedDropEntries     map[string][]contentbundle.DropTableEntry
 	questStateMu            sync.Mutex
@@ -7216,6 +7217,18 @@ func newGameRuntimeWithOptionalGroundSQL(cfg config.Service, store loginticket.S
 			if !ok {
 				return nil, false
 			}
+			finishItemPickup := func(recipient string) bool {
+				writer, exists := runtime.pickupQuestWriter(pickup.Item.Vnum)
+				if !exists {
+					return sharedWorld.RemoveGroundItem(sharedWorldID, previousSelected, vid)
+				}
+				removed, err := sharedWorld.removeGroundItemWithPersistence(sharedWorldID, previousSelected, vid, runtime.persistPendingGroundItemsLocked)
+				if !removed || err != nil {
+					return false
+				}
+				_, err = runtime.ApplyQuestStateTransition(queststate.Transition{Character: recipient, QuestRef: writer.QuestRef, Flag: writer.QuestFlag, From: writer.QuestFrom, To: writer.QuestTo})
+				return err == nil
+			}
 			if pickup.GoldAmount != 0 {
 				if pickup.OwnerID != 0 && pickup.OwnerID != sharedWorldID {
 					if message, ok := runtimeTemplateGoldPeerPickupRejectText(runtime, pickup.Item); ok {
@@ -7340,7 +7353,7 @@ func newGameRuntimeWithOptionalGroundSQL(cfg config.Service, store loginticket.S
 						return nil, false
 					}
 					collectorFrames = prependExchangeCloseFrame(collectorFrames)
-					if !sharedWorld.RemoveGroundItem(sharedWorldID, previousSelected, vid) {
+					if !finishItemPickup(previousSelected.Name) {
 						return nil, false
 					}
 					return collectorFrames, true
@@ -7378,7 +7391,7 @@ func newGameRuntimeWithOptionalGroundSQL(cfg config.Service, store loginticket.S
 					return nil, false
 				}
 				collectorFrames := prependExchangeCloseFrame([][]byte{itemproto.EncodeGroundDel(itemproto.GroundDelPacket{VID: vid}), collectorGetFrame})
-				if !sharedWorld.RemoveGroundItem(sharedWorldID, previousSelected, vid) {
+				if !finishItemPickup(ownerSelected.Name) {
 					return nil, false
 				}
 				ownerFrames := append([][]byte(nil), itemFrames...)
@@ -7432,8 +7445,10 @@ func newGameRuntimeWithOptionalGroundSQL(cfg config.Service, store loginticket.S
 				return nil, false
 			}
 			frames = prependExchangeCloseFrame(frames)
-			if ownsLiveSharedWorldSession() && !sharedWorld.RemoveGroundItem(sharedWorldID, previousSelected, vid) {
-				return nil, false
+			if ownsLiveSharedWorldSession() {
+				if !finishItemPickup(previousSelected.Name) {
+					return nil, false
+				}
 			}
 			return frames, true
 		}
@@ -16312,7 +16327,7 @@ func (r *gameRuntime) ExportContentBundle() (contentbundle.Bundle, error) {
 	if r == nil || r.staticStore == nil || r.interactionStore == nil {
 		return contentbundle.Bundle{}, ErrContentBundleUnavailable
 	}
-	bundle, err := contentbundle.FromSnapshotsWithItemsAndCubeRecipes(buildStaticActorStoreSnapshot(r.StaticActors()), buildInteractionDefinitionSnapshot(r.interactionDefinitions), r.buildItemTemplateSnapshot(), r.buildCubeRecipeSnapshot())
+	bundle, err := contentbundle.FromSnapshotsWithPickupWriters(buildStaticActorStoreSnapshot(r.StaticActors()), buildInteractionDefinitionSnapshot(r.interactionDefinitions), r.buildItemTemplateSnapshot(), r.buildCubeRecipeSnapshot(), r.pickupQuestWritersSnapshot())
 	if err != nil {
 		return contentbundle.Bundle{}, err
 	}
@@ -16392,6 +16407,7 @@ func (r *gameRuntime) ImportContentBundle(bundle contentbundle.Bundle) (contentb
 		return contentbundle.Bundle{}, err
 	}
 	if reflect.DeepEqual(previousBundle, normalized) {
+		r.replacePickupQuestWriters(normalized.PickupQuestWriters)
 		r.sharedWorld.replaceTargetSwitchRefs(contentbundle.TargetSwitchSpawnRefs(bundle))
 		r.replaceWeightedDropEntries(contentbundle.WeightedDropEntriesBySpawnGroupRef(bundle))
 		r.replaceSyncRespawnPrefixes(contentbundle.SyncRespawnPackPrefixes(bundle))
@@ -16507,6 +16523,7 @@ func (r *gameRuntime) ImportContentBundle(bundle contentbundle.Bundle) (contentb
 	if !r.persistStaticActorSnapshot(r.StaticActors()) {
 		return contentbundle.Bundle{}, ErrContentBundleUnavailable
 	}
+	r.replacePickupQuestWriters(normalized.PickupQuestWriters)
 	return normalized, nil
 }
 
@@ -17137,6 +17154,27 @@ func (r *gameRuntime) questFlagGraphsSnapshot() []contentbundle.QuestFlagGraph {
 		cloned[i].Steps = append([]contentbundle.QuestFlagGraphStep(nil), r.questFlagGraphs[i].Steps...)
 	}
 	return cloned
+}
+
+func (r *gameRuntime) pickupQuestWritersSnapshot() []contentbundle.PickupQuestWriter {
+	r.interactionDefinitionMu.RLock()
+	defer r.interactionDefinitionMu.RUnlock()
+	return append([]contentbundle.PickupQuestWriter(nil), r.pickupQuestWriters...)
+}
+
+func (r *gameRuntime) replacePickupQuestWriters(writers []contentbundle.PickupQuestWriter) {
+	r.interactionDefinitionMu.Lock()
+	r.pickupQuestWriters = append([]contentbundle.PickupQuestWriter(nil), writers...)
+	r.interactionDefinitionMu.Unlock()
+}
+
+func (r *gameRuntime) pickupQuestWriter(vnum uint32) (contentbundle.PickupQuestWriter, bool) {
+	for _, writer := range r.pickupQuestWritersSnapshot() {
+		if writer.ItemVnum == vnum {
+			return writer, true
+		}
+	}
+	return contentbundle.PickupQuestWriter{}, false
 }
 
 func (r *gameRuntime) replaceQuestFlagGraphs(graphs []contentbundle.QuestFlagGraph) {

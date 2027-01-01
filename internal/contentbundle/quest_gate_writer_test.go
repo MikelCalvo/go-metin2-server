@@ -1,6 +1,7 @@
 package contentbundle
 
 import (
+	"encoding/json"
 	"errors"
 	"testing"
 
@@ -237,6 +238,17 @@ func TestCanonicalizeAcceptsServiceQuestGateWhenKillQuestCreditWritesRequiredFla
 		}},
 	}); err != nil {
 		t.Fatalf("canonicalize gated talk with kill-quest writer: %v", err)
+	}
+}
+
+func TestCanonicalizePickupQuestWriterSupportsServiceGate(t *testing.T) {
+	var bundle Bundle
+	raw := `{"static_actors":[{"name":"GatedGuide","map_index":1,"x":1000,"y":2000,"race_num":20302,"interaction_kind":"talk","interaction_ref":"npc:gated_guide"}],"item_templates":[{"vnum":27001,"name":"Small Red Potion","stackable":true,"max_count":200}],"interaction_definitions":[{"kind":"talk","ref":"npc:gated_guide","text":"Welcome.","quest_ref":"quest:first_steps","quest_flag":"collected","quest_from":1}],"pickup_quest_writers":[{"item_vnum":27001,"quest_ref":"quest:first_steps","quest_flag":"collected","quest_to":1}]}`
+	if err := json.Unmarshal([]byte(raw), &bundle); err != nil {
+		t.Fatalf("decode pickup writer: %v", err)
+	}
+	if _, err := Canonicalize(bundle); err != nil {
+		t.Fatalf("pickup writer should cover service gate: %v", err)
 	}
 }
 

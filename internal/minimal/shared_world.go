@@ -5533,20 +5533,25 @@ func groundItemOwnerStillMatches(ground sharedGroundItem, owner loginticket.Char
 }
 
 func (r *sharedWorldRegistry) RemoveGroundItem(collectorID uint64, collector loginticket.Character, vid uint32) bool {
+	removed, _ := r.removeGroundItemWithPersistence(collectorID, collector, vid, nil)
+	return removed
+}
+
+func (r *sharedWorldRegistry) removeGroundItemWithPersistence(collectorID uint64, collector loginticket.Character, vid uint32, persist func() error) (bool, error) {
 	if r == nil || collectorID == 0 || vid == 0 {
-		return false
+		return false, nil
 	}
 
 	r.mu.Lock()
 	registeredCollector, ok := r.playerCharacter(collectorID)
 	if !ok || characterAtBootstrapHPFloor(registeredCollector) || characterAtBootstrapHPFloor(collector) || !sameGroundRewardCollectorSnapshot(registeredCollector, collector) {
 		r.mu.Unlock()
-		return false
+		return false, nil
 	}
 	ground, ok := r.groundItemsByVID[vid]
 	if !ok || !r.groundItemReachableByCharacterLocked(ground, registeredCollector) {
 		r.mu.Unlock()
-		return false
+		return false, nil
 	}
 	delete(r.groundItemsByVID, vid)
 	r.entities.RemoveGroundSector(vid)
@@ -5559,10 +5564,13 @@ func (r *sharedWorldRegistry) RemoveGroundItem(collectorID uint64, collector log
 	}
 	hook := r.onGroundItemsChanged
 	r.mu.Unlock()
+	if persist != nil {
+		return true, persist()
+	}
 	if hook != nil {
 		hook()
 	}
-	return true
+	return true, nil
 }
 
 // RestorePersistedGroundItems inserts durable pending ground handles without

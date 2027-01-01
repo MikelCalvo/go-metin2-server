@@ -132,6 +132,14 @@ type QuestFlagGraph struct {
 	Steps []QuestFlagGraphStep `json:"steps"`
 }
 
+type PickupQuestWriter struct {
+	ItemVnum  uint32 `json:"item_vnum"`
+	QuestRef  string `json:"quest_ref"`
+	QuestFlag string `json:"quest_flag"`
+	QuestFrom uint32 `json:"quest_from,omitempty"`
+	QuestTo   uint32 `json:"quest_to,omitempty"`
+}
+
 type Bundle struct {
 	StaticActors           []StaticActor                                   `json:"static_actors"`
 	SpawnGroups            []SpawnGroup                                    `json:"spawn_groups,omitempty"`
@@ -142,6 +150,7 @@ type Bundle struct {
 	CubeRecipes            []cubestore.NPCRecipes                          `json:"cube_recipes,omitempty"`
 	QuestState             []queststate.Flag                               `json:"quest_state,omitempty"`
 	QuestFlagGraphs        []QuestFlagGraph                                `json:"quest_flag_graphs,omitempty"`
+	PickupQuestWriters     []PickupQuestWriter                             `json:"pickup_quest_writers,omitempty"`
 	InteractionDefinitions []interactionstore.Definition                   `json:"interaction_definitions"`
 }
 
@@ -165,6 +174,7 @@ func (bundle *Bundle) UnmarshalJSON(raw []byte) error {
 		CubeRecipes            json.RawMessage `json:"cube_recipes"`
 		QuestState             json.RawMessage `json:"quest_state"`
 		QuestFlagGraphs        json.RawMessage `json:"quest_flag_graphs"`
+		PickupQuestWriters     json.RawMessage `json:"pickup_quest_writers"`
 		InteractionDefinitions json.RawMessage `json:"interaction_definitions"`
 	}
 	decoder := json.NewDecoder(bytes.NewReader(raw))
@@ -211,6 +221,9 @@ func (bundle *Bundle) UnmarshalJSON(raw []byte) error {
 		return err
 	}
 	if err := decodeBundleCollection(jsonBundle.QuestFlagGraphs, &decoded.QuestFlagGraphs); err != nil {
+		return err
+	}
+	if err := decodeBundleCollection(jsonBundle.PickupQuestWriters, &decoded.PickupQuestWriters); err != nil {
 		return err
 	}
 	*bundle = decoded
@@ -959,8 +972,13 @@ func FromSnapshotsWithItems(staticActors staticstore.Snapshot, interactions inte
 }
 
 func FromSnapshotsWithItemsAndCubeRecipes(staticActors staticstore.Snapshot, interactions interactionstore.Snapshot, items itemcatalog.Snapshot, cubeRecipes cubestore.Snapshot) (Bundle, error) {
+	return FromSnapshotsWithPickupWriters(staticActors, interactions, items, cubeRecipes, nil)
+}
+
+func FromSnapshotsWithPickupWriters(staticActors staticstore.Snapshot, interactions interactionstore.Snapshot, items itemcatalog.Snapshot, cubeRecipes cubestore.Snapshot, writers []PickupQuestWriter) (Bundle, error) {
 	bundle := Bundle{
 		InteractionDefinitions: cloneDefinitions(interactions.Definitions),
+		PickupQuestWriters:     append([]PickupQuestWriter(nil), writers...),
 	}
 	bundle.StaticActors = make([]StaticActor, 0, len(staticActors.StaticActors))
 	bundle.SpawnGroups = make([]SpawnGroup, 0, len(staticActors.StaticActors))
@@ -1006,7 +1024,11 @@ func FromSnapshotsWithItemsAndCubeRecipes(staticActors staticstore.Snapshot, int
 	portableCombatProfiles := combatProfilesForAuthoredActors(normalizedStaticActors, normalizedSpawnGroups, normalizedCombatProfiles)
 	bundle.CombatProfiles = portableCombatProfiles
 	bundle.CubeRecipes = filterReferencedCubeRecipes(cubeRecipes.NPCs, openCubeRaceNums(normalizedStaticActors, bundle.InteractionDefinitions))
-	bundle.ItemTemplates = filterReferencedItemTemplates(items.Templates, referencedItemTemplateVnums(bundle.InteractionDefinitions, normalizedSpawnGroups, portableCombatProfiles, bundle.CubeRecipes))
+	refs := referencedItemTemplateVnums(bundle.InteractionDefinitions, normalizedSpawnGroups, portableCombatProfiles, bundle.CubeRecipes)
+	for _, writer := range writers {
+		refs[writer.ItemVnum] = struct{}{}
+	}
+	bundle.ItemTemplates = filterReferencedItemTemplates(items.Templates, refs)
 	return Canonicalize(bundle)
 }
 
@@ -1057,6 +1079,7 @@ func Canonicalize(bundle Bundle) (Bundle, error) {
 		CubeRecipes:            normalizeCubeRecipes(bundle.CubeRecipes),
 		QuestState:             normalizeQuestStateFlags(bundle.QuestState),
 		QuestFlagGraphs:        cloneQuestFlagGraphs(bundle.QuestFlagGraphs),
+		PickupQuestWriters:     append([]PickupQuestWriter(nil), bundle.PickupQuestWriters...),
 		InteractionDefinitions: cloneDefinitions(bundle.InteractionDefinitions),
 	}
 	sort.Slice(normalized.StaticActors, func(i int, j int) bool {
@@ -1121,6 +1144,13 @@ func Canonicalize(bundle Bundle) (Bundle, error) {
 	})
 	sort.Slice(normalized.QuestFlagGraphs, func(i int, j int) bool {
 		return normalized.QuestFlagGraphs[i].Ref < normalized.QuestFlagGraphs[j].Ref
+	})
+	for i := range normalized.PickupQuestWriters {
+		normalized.PickupQuestWriters[i].QuestRef = strings.TrimSpace(normalized.PickupQuestWriters[i].QuestRef)
+		normalized.PickupQuestWriters[i].QuestFlag = strings.TrimSpace(normalized.PickupQuestWriters[i].QuestFlag)
+	}
+	sort.Slice(normalized.PickupQuestWriters, func(i, j int) bool {
+		return normalized.PickupQuestWriters[i].ItemVnum < normalized.PickupQuestWriters[j].ItemVnum
 	})
 	sort.Slice(normalized.ItemTemplates, func(i int, j int) bool {
 		return normalized.ItemTemplates[i].Vnum < normalized.ItemTemplates[j].Vnum
@@ -4559,6 +4589,17 @@ func validateBundle(bundle Bundle) error {
 		definitionsByKey[key] = struct{}{}
 	}
 	referencedItemVnums := referencedItemTemplateVnums(bundle.InteractionDefinitions, bundle.SpawnGroups, bundle.CombatProfiles, bundle.CubeRecipes)
+	seenPickup := make(map[uint32]bool)
+	for _, writer := range bundle.PickupQuestWriters {
+		if writer.ItemVnum == 0 || seenPickup[writer.ItemVnum] || !queststate.ValidQuestRef(writer.QuestRef) || !queststate.ValidFlagName(writer.QuestFlag) || writer.QuestFrom == writer.QuestTo {
+			return ErrInvalidBundle
+		}
+		if _, ok := itemTemplatesByVnum[writer.ItemVnum]; !ok {
+			return ErrInvalidBundle
+		}
+		seenPickup[writer.ItemVnum] = true
+		referencedItemVnums[writer.ItemVnum] = struct{}{}
+	}
 	for vnum := range itemTemplatesByVnum {
 		if _, referenced := referencedItemVnums[vnum]; !referenced {
 			return ErrInvalidBundle
@@ -4645,6 +4686,9 @@ func questGateWritersCoverRequiredGates(bundle Bundle) bool {
 
 func authoredQuestFlagWriters(bundle Bundle) map[string]bool {
 	writers := make(map[string]bool)
+	for _, writer := range bundle.PickupQuestWriters {
+		writers[questFlagWriterKey(writer.QuestRef, writer.QuestFlag)] = true
+	}
 	for _, definition := range bundle.InteractionDefinitions {
 		definition = interactionstore.NormalizeDefinition(definition)
 		if definition.Kind != interactionstore.KindQuestFlag {

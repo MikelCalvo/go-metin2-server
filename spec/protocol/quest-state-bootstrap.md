@@ -168,6 +168,12 @@ Loopback interaction visibility now mirrors that player-facing branch without mu
 
 This is still a bootstrap quest-state trigger, not a client quest UI, branching dialog tree, or script runtime. The optional experience, gold, gold-fee, experience-fee, carried-item grants, and carried-item consumes reuse already-owned economy / inventory packet paths so the kill -> pickup -> turn-in loop can deliver client-visible payoffs without inventing quest mail, ground-drop turn-in rewards, or a second reward runtime. The mismatch acknowledgement and its loopback preview exist only so authored-state failures are not silent; they do not expose a quest window, objective tracker, or alternate branch.
 
+## Authored pickup quest writers
+
+A bundle may opt into `pickup_quest_writers`, a collection of `{ "item_vnum": 27001, "quest_ref": "quest:first_steps", "quest_flag": "collected", "quest_from": 0, "quest_to": 1 }` descriptors. Each VNUM identifies at most one descriptor, must have an in-bundle item template, and uses the existing quest identity and non-no-op transition rules. Omission preserves existing pickup behaviour; seed rows are not writers. These descriptors also count as in-bundle writers for service and kill-credit prerequisite validation. No item is consumed and no reward, UI or packet is introduced.
+
+Only an accepted non-gold pickup applies the descriptor for the character who actually receives the item. Save the recipient account first, then remove and persist the ground handle, then attempt the recipient's quest CAS. Rejected pickups, account-save failures, failed ground persistence and repeated VIDs must not initiate the CAS. Account, ground and quest are separate stores: a later failure cannot undo an earlier confirmed save, and a store can report an error after its rename has already changed the visible snapshot. There is no cross-store atomicity, crash rollback or guarantee that a failed quest-store save left its old file intact. No progress may be inferred from a failed response without inspecting committed state. A reconnect to the same runtime reads the committed flag.
+
 ## Optional quest gates on non-mutating interactions
 
 `info`, `talk`, `warp`, `shop_preview`, `open_safebox`, and `open_cube` definitions may optionally carry a selected-character quest-flag prerequisite without becoming `quest_flag` mutators:
