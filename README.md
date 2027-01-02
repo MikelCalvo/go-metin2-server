@@ -35,7 +35,7 @@ An independent, clean-room Metin2 server emulator written in Go, targeting **TMP
 | :--- | :--- | :--- |
 | **01 · Open the gates** | ✅ Foundation in place | Secure connection, login, character selection, and world entry. |
 | **02 · Share the world** | 🟡 Integrated, still growing | Supported visibility, movement, chat, and map flows have automated coverage; client validation remains pending. |
-| **03 · Complete the PvE loop** | 🟡 Current focus | An authored journey and a potion-use variant have in-process automated coverage; broader cases and real-client validation are still ahead. |
+| **03 · Complete the PvE loop** | 🟡 Current focus | The authored journey has automated coverage in-process and over loopback TCP with the secure handshake; a potion-use variant and failure cases are in-process. Broader cases and real-client validation are still ahead. |
 | **04 · Expand the adventure** | ◇ Ahead | Richer quests, skills, social systems, and broader gameplay compatibility. |
 | **05 · Make it ready to host** | ◇ Ahead | Production data storage, operations, releases, and wider compatibility testing. |
 
@@ -52,11 +52,11 @@ These are **limited pre-alpha implementations**, not claims of complete legacy p
 | 🎒 **Items & economy** | Inventory, equipment, potions, loot pickup, NPC buying/selling, and early trade, storage, refining, and player-shop paths. |
 | 🏘️ **NPCs & content** | Importable content bundles, dialogue, travel, shops, warehouse services, crafting, and early quest-state behavior. Optional finite merchant stock and restocking are process-local. |
 | 💾 **Recovery & tooling** | File-backed progress, tested restart scenarios, backup/restore tools, and SQL migration/import tooling. |
-| 🧭 **First connected journey** | One authored path — login ticket, world entry, mob kill with EXP/gold and loot pickup, NPC quest turn-in, equipment, merchant buy/sell, then reconnect and reload from the same files — is covered by a single [automated test](docs/qa/automated-pve-journey.md). It drives decoded frames through the production handlers and file stores; it is not a real client. |
+| 🧭 **First connected journey** | One authored path — login ticket, world entry, mob kill with EXP/gold and loot pickup, NPC quest turn-in, equipment, merchant buy/sell, then reconnect and reload from the same files — is covered by an [in-process automated test](docs/qa/automated-pve-journey.md) that drives decoded frames through the production handlers and file stores. A [loopback TCP characterization](internal/minimal/pve_journey_tcp_test.go) repeats the path through the auth and game listeners, including the secure handshake, with a project-written test client. Neither is a real client. |
 
 **Still ahead:** a full quest scripting system, skills and broader combat rules, complete party/guild systems, production database-backed gameplay, and large-scale server operation.
 
-Automated tests cover supported components and the authored journey and variant. A separate in-process test also checks an injected quest turn-in save failure and successful retry without a duplicate reward. Separate component tests exercise selected flows over plain TCP; the journey itself uses decoded frames in-process. This does not establish full client compatibility, encrypted-transport behavior for the journey, crash durability, or broader PvE parity. Real-client QA remains pending and is deferred during development.
+Automated tests cover supported components, the authored journey (in-process and over loopback TCP), and one variant. A separate in-process test also checks an injected quest turn-in save failure and successful retry without a duplicate reward. Other component tests exercise selected flows over plain TCP; the variant and failure cases stay in-process. The TCP journey uses controlled combat time, clean disconnects, and a new runtime in the same test process over the same files. This does not establish full client compatibility, crash or power-loss durability, a real daemon restart, or broader PvE parity. Real-client QA remains pending and is deferred during development.
 
 ### What we're working toward next
 
